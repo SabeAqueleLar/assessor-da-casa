@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { supabase, brl } from '../lib/supabase'
 import type { Base, Conta } from '../lib/dados'
 import { fmtData, hoje, numero } from '../lib/dados'
+import Cartoes from './Cartoes'
 
 type Receita = {
   id: string; descricao: string; pessoa: string; tipo: 'regular' | 'pontual'; valor: number
@@ -173,6 +174,8 @@ export default function Contas({ base, recarregarBase }: { base: Base; recarrega
         </ul>
       </div>
 
+      <Cartoes base={base} recarregarBase={recarregarBase} />
+
       <div className="cartao">
         <div className="cab"><h2>Receitas previstas</h2>
           {!formReceita && <button className="sec" onClick={() => setFormReceita({ ...vazioReceita })}>+ Receita</button>}
@@ -233,7 +236,7 @@ export default function Contas({ base, recarregarBase }: { base: Base; recarrega
         </ul>
       </div>
 
-      <div className="cartao"><p className="mut sm">Em construção: cartões e faturas (etapa 10) e contas fixas com comprovante (etapa 11).</p></div>
+      <div className="cartao"><p className="mut sm">Em construção: contas fixas com comprovante (etapa 11).</p></div>
     </section>
   )
 }
