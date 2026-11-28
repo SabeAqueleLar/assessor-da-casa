@@ -1,0 +1,128 @@
+import { useCallback, useEffect, useState } from 'react'
+import { supabase, brl } from '../lib/supabase'
+import type { Base } from '../lib/dados'
+import { enviarAnexo, hoje, linkAnexo, numero } from '../lib/dados'
+
+export type ReceitaH = { id: string; descricao: string; pessoa: string; tipo: 'regular' | 'pontual'; valor: number; conta_id: string | null; base_definida_em?: string | null }
+type Item = { descricao: string; tipo: 'acrescimo' | 'desconto'; valor: number }
+type Holerite = { id: string; competencia: string; valor_liquido: number; base_na_epoca: number | null; define_base: boolean; itens: Item[]; arquivo_path: string | null }
+
+const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez']
+const fmtComp = (c: string) => `${MESES[Number(c.slice(5, 7)) - 1]}/${c.slice(2, 4)}`
+
+// "Recebi": registra a entrada com o valor real e, se houver, o holerite do mês.
+// Regra: o primeiro holerite de uma receita mensal define o salário-base; os seguintes servem para conferir acréscimos e descontos variáveis.
+export function ReceberForm({ r, base, onFim }: { r: ReceitaH; base: Base; onFim: () => void }) {
+  const primeiro = r.tipo === 'regular' && !r.base_definida_em
+  const [valor, setValor] = useState(String(r.valor).replace('.', ','))
+  const [data, setData] = useState(hoje())
+  const [competencia, setCompetencia] = useState(hoje().slice(0, 7))
+  const [contaId, setContaId] = useState(r.conta_id ?? base.contas[0]?.id ?? '')
+  const [arquivo, setArquivo] = useState<File | null>(null)
+  const [itens, setItens] = useState<{ descricao: string; tipo: 'acrescimo' | 'desconto'; valor: string }[]>([])
+  const [erro, setErro] = useState('')
+  const [ocupado, setOcupado] = useState(false)
+
+  const v = numero(valor) ?? 0
+  const diferenca = Math.round((v - Number(r.valor)) * 100) / 100
+  const somaItens = itens.reduce((s, i) => s + (numero(i.valor) ?? 0) * (i.tipo === 'acrescimo' ? 1 : -1), 0)
+  const naoExplicado = Math.round((diferenca - somaItens) * 100) / 100
+
+  async function salvar() {
+    setErro('')
+    if (!v) { setErro('Informe o valor que caiu na conta.'); return }
+    setOcupado(true)
+    try {
+      const caminho = arquivo ? await enviarAnexo(arquivo) : null
+      const catNome = /13/.test(r.descricao) ? '13º salário' : /plr/i.test(r.descricao) ? 'PLR' : r.tipo === 'regular' ? 'Salário' : 'Outras receitas'
+      const cat = base.categorias.find((c) => c.nome === catNome && c.tipo === 'receita')
+      const { data: lanc, error: e1 } = await supabase.from('lancamentos').insert({
+        tipo: 'receita', descricao: `${r.descricao} (${r.pessoa})`, valor: v, data, categoria_id: cat?.id ?? null,
+        conta_id: contaId || null, origem: 'outro', receita_prevista_id: r.id, anexo_path: caminho,
+      }).select('id').single()
+      if (e1) throw e1
+      const defineBase = primeiro && !!caminho
+      if (caminho || itens.length) {
+        const { error: e2 } = await supabase.from('holerites').upsert({
+          receita_prevista_id: r.id, competencia, valor_liquido: v, base_na_epoca: defineBase ? v : r.valor, define_base: defineBase,
+          itens: itens.filter((i) => i.descricao.trim() && numero(i.valor)).map((i) => ({ descricao: i.descricao.trim(), tipo: i.tipo, valor: numero(i.valor) })),
+          arquivo_path: caminho, lancamento_id: lanc.id, excluido_em: null,
+        }, { onConflict: 'receita_prevista_id,competencia' })
+        if (e2) throw e2
+      }
+      if (defineBase) await supabase.from('receitas_previstas').update({ valor: v, base_definida_em: competencia }).eq('id', r.id)
+      onFim()
+    } catch { setErro('Não foi possível registrar. Tente de novo.') } finally { setOcupado(false) }
+  }
+
+  return (
+    <div className="form bloco">
+      <div className="duas">
+        <label>Valor que caiu (R$)<input inputMode="decimal" value={valor} onChange={(e) => setValor(e.target.value)} /></label>
+        <label>Data<input type="date" value={data} onChange={(e) => setData(e.target.value)} /></label>
+      </div>
+      <div className="duas">
+        <label>Caiu na conta<select value={contaId} onChange={(e) => setContaId(e.target.value)}><option value="">Escolha</option>{base.contas.map((c) => <option key={c.id} value={c.id}>{c.apelido}</option>)}</select></label>
+        {r.tipo === 'regular' && <label>Mês do holerite<input type="month" value={competencia} onChange={(e) => setCompetencia(e.target.value)} /></label>}
+      </div>
+      <label>{r.tipo === 'regular' ? 'Holerite (foto ou PDF)' : 'Comprovante (opcional)'}<input type="file" accept="image/*,application/pdf" onChange={(e) => setArquivo(e.target.files?.[0] ?? null)} /></label>
+      {primeiro && <p className="dica">Primeiro holerite desta receita: o valor líquido informado passa a ser o salário-base (usado nas metas do orçamento).</p>}
+
+      {r.tipo === 'regular' && !primeiro && (
+        <>
+          <p className="sm">
+            Salário-base {brl(r.valor)} · recebido {brl(v)} ·{' '}
+            <strong className={diferenca > 0 ? 'verde' : diferenca < 0 ? 'vermelho' : ''}>{diferenca === 0 ? 'igual à base' : `${diferenca > 0 ? '+' : '−'}${brl(Math.abs(diferenca))}`}</strong>
+          </p>
+          {diferenca !== 0 && <p className="mut sm">Opcional: explique a diferença com os itens variáveis do holerite (hora extra, coparticipação do plano de saúde…).</p>}
+          {itens.map((it, i) => (
+            <div key={i} className="item-var">
+              <select aria-label="Tipo" value={it.tipo} onChange={(e) => setItens(itens.map((x, j) => j === i ? { ...x, tipo: e.target.value as Item['tipo'] } : x))}>
+                <option value="acrescimo">+ Acréscimo</option><option value="desconto">− Desconto</option>
+              </select>
+              <input aria-label="Descrição" placeholder="Ex.: Hora extra" value={it.descricao} onChange={(e) => setItens(itens.map((x, j) => j === i ? { ...x, descricao: e.target.value } : x))} />
+              <input aria-label="Valor" inputMode="decimal" placeholder="R$" value={it.valor} onChange={(e) => setItens(itens.map((x, j) => j === i ? { ...x, valor: e.target.value } : x))} />
+              <button type="button" className="link" aria-label="Remover item" onClick={() => setItens(itens.filter((_, j) => j !== i))}>✕</button>
+            </div>
+          ))}
+          <button type="button" className="link" onClick={() => setItens([...itens, { descricao: '', tipo: diferenca >= 0 ? 'acrescimo' : 'desconto', valor: '' }])}>+ Item variável</button>
+          {itens.length > 0 && Math.abs(naoExplicado) >= 0.01 && <p className="mut sm">Ainda sem explicação: {brl(naoExplicado)}</p>}
+        </>
+      )}
+      {erro && <p className="erro">{erro}</p>}
+      <div className="linha"><button className="pri" disabled={ocupado} onClick={salvar}>{ocupado ? 'Salvando…' : 'Confirmar recebimento'}</button><button className="sec" onClick={onFim}>Cancelar</button></div>
+    </div>
+  )
+}
+
+// Histórico de holerites de uma receita: líquido de cada mês, diferença para a base e os itens variáveis.
+export function HistoricoHolerites({ receitaId }: { receitaId: string }) {
+  const [lista, setLista] = useState<Holerite[]>([])
+  const carregar = useCallback(async () => {
+    const { data } = await supabase.from('holerites').select('id,competencia,valor_liquido,base_na_epoca,define_base,itens,arquivo_path')
+      .eq('receita_prevista_id', receitaId).is('excluido_em', null).order('competencia', { ascending: false })
+    setLista((data ?? []) as Holerite[])
+  }, [receitaId])
+  useEffect(() => { carregar() }, [carregar])
+
+  async function ver(c: string) { const u = await linkAnexo(c); if (u) window.open(u, '_blank', 'noopener') }
+
+  if (!lista.length) return <p className="mut sm">Nenhum holerite anexado ainda.</p>
+  return (
+    <ul className="holerites">
+      {lista.map((h) => {
+        const dif = Math.round((Number(h.valor_liquido) - Number(h.base_na_epoca ?? h.valor_liquido)) * 100) / 100
+        return (
+          <li key={h.id}>
+            <div className="linha-item">
+              <strong>{fmtComp(h.competencia)}</strong>
+              <span>{brl(h.valor_liquido)} {h.define_base ? <span className="mut sm">· definiu a base</span> : dif !== 0 ? <span className={`sm ${dif > 0 ? 'verde' : 'vermelho'}`}>({dif > 0 ? '+' : '−'}{brl(Math.abs(dif))})</span> : <span className="mut sm">· igual à base</span>}</span>
+            </div>
+            {h.itens.length > 0 && <span className="mut sm">{h.itens.map((i) => `${i.tipo === 'acrescimo' ? '+' : '−'} ${i.descricao} ${brl(i.valor)}`).join(' · ')}</span>}
+            {h.arquivo_path && <button className="link" onClick={() => ver(h.arquivo_path!)}>Ver holerite</button>}
+          </li>
+        )
+      })}
+    </ul>
+  )
+}

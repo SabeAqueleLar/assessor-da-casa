@@ -149,3 +149,9 @@ button:focus-visible, input:focus-visible { outline: 3px solid var(--teal); outl
 .avisos li.nova strong::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--cla); margin-right: 8px; vertical-align: middle; }
 .avisos li span { font-size: 14px; }
 .avisos .vazio { cursor: default; }
+.item-var { display: grid; grid-template-columns: 8.5em minmax(0,1fr) 6em auto; gap: 6px; align-items: center; }
+.item-var select, .item-var input { min-height: 44px; border: 1.5px solid var(--line); border-radius: 8px; padding: 0 8px; font: inherit; font-size: 15px; background: var(--bg); color: var(--ink); }
+@media (max-width: 420px) { .item-var { grid-template-columns: 1fr 1fr; } }
+.holerites { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 6px; }
+.holerites li { display: grid; gap: 2px; padding: 8px 10px; border-radius: 10px; background: var(--fill); }
+.holerites .link { justify-self: start; padding: 2px 0; min-height: 32px; font-size: 14px; }

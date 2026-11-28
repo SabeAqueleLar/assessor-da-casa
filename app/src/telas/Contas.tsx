@@ -4,10 +4,11 @@ import type { Base, Conta } from '../lib/dados'
 import { fmtData, hoje, numero } from '../lib/dados'
 import Cartoes from './Cartoes'
 import Vencimentos from './Vencimentos'
+import { HistoricoHolerites, ReceberForm } from './Holerites'
 
 type Receita = {
   id: string; descricao: string; pessoa: string; tipo: 'regular' | 'pontual'; valor: number
-  dia: number | null; data: string | null; conta_id: string | null; destino_deposito: string | null; ativo: boolean
+  dia: number | null; data: string | null; conta_id: string | null; destino_deposito: string | null; ativo: boolean; base_definida_em?: string | null
 }
 type Mov = { tipo: string; valor: number; data: string; conta_id: string | null; conta_destino_id: string | null; cartao_id: string | null; receita_prevista_id: string | null }
 
@@ -22,6 +23,8 @@ export default function Contas({ base, recarregarBase }: { base: Base; recarrega
   const [ajuste, setAjuste] = useState<{ id: string; valor: string } | null>(null)
   const [erro, setErro] = useState('')
   const [confirmaExcluir, setConfirmaExcluir] = useState<string | null>(null)
+  const [recebendo, setRecebendo] = useState<string | null>(null)
+  const [verHolerites, setVerHolerites] = useState<string | null>(null)
 
   const carregar = useCallback(async () => {
     const menor = base.contas.reduce((m, c) => (c.data_saldo < m ? c.data_saldo : m), hoje())
@@ -101,17 +104,6 @@ export default function Contas({ base, recarregarBase }: { base: Base; recarrega
   async function excluirReceita(id: string) {
     await supabase.from('receitas_previstas').update({ excluido_em: new Date().toISOString() }).eq('id', id)
     setConfirmaExcluir(null); carregar()
-  }
-
-  // Marca a receita como recebida neste mês: cria o lançamento de receita ligado à previsão.
-  async function receber(r: Receita) {
-    const catNome = /13/.test(r.descricao) ? '13º salário' : /plr/i.test(r.descricao) ? 'PLR' : r.tipo === 'regular' ? 'Salário' : 'Outras receitas'
-    const cat = base.categorias.find((c) => c.nome === catNome && c.tipo === 'receita')
-    await supabase.from('lancamentos').insert({
-      tipo: 'receita', descricao: `${r.descricao} (${r.pessoa})`, valor: r.valor, data: hoje(),
-      categoria_id: cat?.id ?? null, conta_id: r.conta_id, origem: 'outro', receita_prevista_id: r.id,
-    })
-    carregar()
   }
 
   const mesAtual = hoje().slice(0, 7)
@@ -224,9 +216,13 @@ export default function Contas({ base, recarregarBase }: { base: Base; recarrega
                   </div>
                   <span className="valor pos">{brl(r.valor)}</span>
                 </div>
+                {r.tipo === 'regular' && <span className="mut sm">{r.base_definida_em ? `Salário-base pelo holerite de ${r.base_definida_em.slice(5, 7)}/${r.base_definida_em.slice(2, 4)}` : 'Salário-base estimado: anexe o primeiro holerite no "Recebi" para definir'}</span>}
+                {recebendo === r.id && <ReceberForm r={r} base={base} onFim={() => { setRecebendo(null); carregar() }} />}
+                {verHolerites === r.id && <HistoricoHolerites receitaId={r.id} />}
                 <div className="linha acoes-item">
                   {recebida ? <span className="ok sm">{r.tipo === 'regular' ? 'Recebida este mês' : 'Recebida'}</span>
-                    : <button className="link" onClick={() => receber(r)}>Recebi</button>}
+                    : <button className="link" onClick={() => setRecebendo(r.id)}><strong>Recebi</strong></button>}
+                  {r.tipo === 'regular' && <button className="link" onClick={() => setVerHolerites(verHolerites === r.id ? null : r.id)}>Holerites</button>}
                   <button className="link" onClick={() => setFormReceita({ id: r.id, descricao: r.descricao, pessoa: r.pessoa, tipo: r.tipo, valor: String(r.valor).replace('.', ','), dia: String(r.dia ?? 15), data: r.data ?? hoje(), conta_id: r.conta_id ?? '', destino_deposito: r.destino_deposito ?? '' })}>Editar</button>
                   {confirmaExcluir === r.id
                     ? <button className="link perigo-txt" onClick={() => excluirReceita(r.id)}>Confirmar exclusão</button>
