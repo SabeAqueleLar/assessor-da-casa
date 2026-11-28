@@ -2,21 +2,26 @@ import { useCallback, useEffect, useState } from 'react'
 import { supabase, brl } from '../lib/supabase'
 import type { Base } from '../lib/dados'
 import { fmtData, fmtDataHora } from '../lib/dados'
+import Reembolsos from './Reembolsos'
+import Sazonais from './Sazonais'
 
-type ItemLixeira = { tabela: 'lancamentos' | 'regras' | 'contas_bancarias' | 'receitas_previstas'; id: string; tipo: string; titulo: string; sub: string; excluido_em: string }
+type ItemLixeira = { tabela: 'lancamentos' | 'regras' | 'contas_bancarias' | 'receitas_previstas' | 'sazonais' | 'cartoes' | 'contas_fixas'; id: string; tipo: string; titulo: string; sub: string; excluido_em: string }
 
 export default function Mais({ base, recarregarBase, iaAtiva }: { base: Base; recarregarBase: () => void; iaAtiva: boolean }) {
-  const [secao, setSecao] = useState<'menu' | 'lixeira' | 'regras'>('menu')
+  const [secao, setSecao] = useState<'menu' | 'lixeira' | 'regras' | 'reembolsos' | 'sazonais'>('menu')
   const [lixeira, setLixeira] = useState<ItemLixeira[]>([])
   const [confirmaApagar, setConfirmaApagar] = useState<string | null>(null)
 
   const carregarLixeira = useCallback(async () => {
     const limite = new Date(Date.now() - 30 * 864e5).toISOString()
-    const [l, r, cb, rp] = await Promise.all([
+    const [l, r, cb, rp, sz, ca, cf] = await Promise.all([
       supabase.from('lancamentos').select('id,descricao,valor,data,excluido_em').not('excluido_em', 'is', null).gte('excluido_em', limite),
       supabase.from('regras').select('id,padrao,categoria_id,excluido_em').not('excluido_em', 'is', null).gte('excluido_em', limite),
       supabase.from('contas_bancarias').select('id,apelido,banco,excluido_em').not('excluido_em', 'is', null).gte('excluido_em', limite),
       supabase.from('receitas_previstas').select('id,descricao,pessoa,valor,excluido_em').not('excluido_em', 'is', null).gte('excluido_em', limite),
+      supabase.from('sazonais').select('id,nome,valor_previsto,excluido_em').not('excluido_em', 'is', null).gte('excluido_em', limite),
+      supabase.from('cartoes').select('id,apelido,banco,excluido_em').not('excluido_em', 'is', null).gte('excluido_em', limite),
+      supabase.from('contas_fixas').select('id,descricao,valor,excluido_em').not('excluido_em', 'is', null).gte('excluido_em', limite),
     ])
     const nomeCat = (id: string) => base.categorias.find((c) => c.id === id)?.nome ?? ''
     const itens: ItemLixeira[] = [
@@ -24,6 +29,9 @@ export default function Mais({ base, recarregarBase, iaAtiva }: { base: Base; re
       ...(r.data ?? []).map((x) => ({ tabela: 'regras' as const, id: x.id, tipo: 'Regra', titulo: x.padrao, sub: `→ ${nomeCat(x.categoria_id)}`, excluido_em: x.excluido_em! })),
       ...(cb.data ?? []).map((x) => ({ tabela: 'contas_bancarias' as const, id: x.id, tipo: 'Conta', titulo: x.apelido, sub: x.banco, excluido_em: x.excluido_em! })),
       ...(rp.data ?? []).map((x) => ({ tabela: 'receitas_previstas' as const, id: x.id, tipo: 'Receita prevista', titulo: `${x.descricao} · ${x.pessoa}`, sub: brl(x.valor), excluido_em: x.excluido_em! })),
+      ...(sz.data ?? []).map((x) => ({ tabela: 'sazonais' as const, id: x.id, tipo: 'Sazonal', titulo: x.nome, sub: brl(x.valor_previsto), excluido_em: x.excluido_em! })),
+      ...(ca.data ?? []).map((x) => ({ tabela: 'cartoes' as const, id: x.id, tipo: 'Cartão', titulo: x.apelido, sub: x.banco, excluido_em: x.excluido_em! })),
+      ...(cf.data ?? []).map((x) => ({ tabela: 'contas_fixas' as const, id: x.id, tipo: 'Conta fixa', titulo: x.descricao, sub: x.valor != null ? brl(x.valor) : '—', excluido_em: x.excluido_em! })),
     ].sort((a, b) => b.excluido_em.localeCompare(a.excluido_em))
     setLixeira(itens)
   }, [base.categorias])
@@ -31,7 +39,7 @@ export default function Mais({ base, recarregarBase, iaAtiva }: { base: Base; re
   useEffect(() => { if (secao === 'lixeira') carregarLixeira() }, [secao, carregarLixeira])
 
   async function restaurar(item: ItemLixeira) {
-    await supabase.from(item.tabela).update({ excluido_em: null }).eq('id', item.id)
+    await supabase.from(item.tabela).update(item.tabela === 'contas_fixas' ? { excluido_em: null, ativo: true } : { excluido_em: null }).eq('id', item.id)
     if (item.tabela !== 'lancamentos') recarregarBase()
     carregarLixeira()
   }
@@ -68,6 +76,15 @@ export default function Mais({ base, recarregarBase, iaAtiva }: { base: Base; re
     )
   }
 
+  if (secao === 'reembolsos' || secao === 'sazonais') {
+    return (
+      <section className="pilha">
+        <button className="link volta" onClick={() => setSecao('menu')}>← Voltar</button>
+        {secao === 'reembolsos' ? <Reembolsos base={base} /> : <Sazonais base={base} recarregarBase={recarregarBase} />}
+      </section>
+    )
+  }
+
   if (secao === 'regras') {
     const despesas = base.categorias.filter((c) => c.tipo === 'despesa')
     return (
@@ -98,6 +115,8 @@ export default function Mais({ base, recarregarBase, iaAtiva }: { base: Base; re
   return (
     <section className="pilha">
       <div className="cartao menu">
+        <button onClick={() => setSecao('reembolsos')}>Reembolsos</button>
+        <button onClick={() => setSecao('sazonais')}>Gastos sazonais <span className="mut">{base.sazonais.length}</span></button>
         <button onClick={() => setSecao('regras')}>Regras de categorização <span className="mut">{base.regras.length}</span></button>
         <button onClick={() => setSecao('lixeira')}>Lixeira</button>
       </div>
@@ -106,7 +125,7 @@ export default function Mais({ base, recarregarBase, iaAtiva }: { base: Base; re
         <p className="mut">{iaAtiva ? 'Ativa, com limite de US$ 2 por mês.' : 'Desligada: aguardando liberação da API. O app funciona com lançamento manual e regras.'}</p>
       </div>
       <div className="cartao">
-        <p className="mut sm">Em construção: reembolsos, sazonais (etapa 13), avisos (etapa 15) e exportação para planilha.</p>
+        <p className="mut sm">Em construção: avisos no celular e por e-mail (etapa 15) e exportação para planilha.</p>
         <button className="sec" onClick={() => supabase.auth.signOut()}>Sair da conta</button>
       </div>
     </section>

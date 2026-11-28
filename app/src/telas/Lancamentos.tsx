@@ -91,10 +91,10 @@ export default function Lancamentos({ base, iaAtiva, recarregarBase }: { base: B
     let gasto = 0, receita = 0
     for (const l of lista) {
       if (l.tipo === 'despesa' && l.reembolso !== 'reembolsado') gasto += Number(l.valor)
-      if (l.tipo === 'receita') receita += Number(l.valor)
+      if (l.tipo === 'receita' && nomeCat(l.categoria_id) !== 'Reembolso') receita += Number(l.valor)
     }
     return { gasto, receita }
-  }, [lista])
+  }, [lista]) // eslint-disable-line react-hooks/exhaustive-deps
 
   function mudarMes(k: number) {
     const [y, m] = mes.split('-').map(Number)

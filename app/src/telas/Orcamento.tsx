@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { supabase, brl } from '../lib/supabase'
 import type { Base } from '../lib/dados'
-import { numero } from '../lib/dados'
+import { numero, provisaoMensal } from '../lib/dados'
 
 type Versao = 'principal' | 'alternativa' | 'personalizada'
 
@@ -332,6 +332,9 @@ export default function Orcamento({ base, recarregarBase }: { base: Base; recarr
           ))}
         </ul>
         {semGrupo > 0 && <p className="mut sm">Sem categoria: {brl(semGrupo)}</p>}
+        {base.sazonais.length > 0 && (
+          <p className="mut sm">Reserva para gastos sazonais sugerida este mês: <strong>{brl(base.sazonais.filter((z) => z.data_estimada.slice(0, 7) >= mes).reduce((s, z) => s + provisaoMensal(Number(z.valor_previsto), z.data_estimada, `${mes}-01`).porMes, 0))}</strong> (detalhe em Mais › Gastos sazonais).</p>
+        )}
         <p className="mut sm">As comparações usam a projeção do mês em curso contra o total do mês anterior e a média dos até 3 meses anteriores com lançamentos.</p>
         <p className="mut sm">Na projeção, as contas fixas entram pelo valor (pagas pelo valor real, em aberto pelo previsto); só os demais gastos seguem o ritmo do mês.</p>
       </div>

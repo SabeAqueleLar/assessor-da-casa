@@ -6,6 +6,7 @@ export type Conta = { id: string; banco: string; apelido: string; titular: strin
 export type Cartao = { id: string; titular: string; banco: string; apelido: string; final4: string | null; dia_vencimento: number; dia_fechamento: number | null; limite?: number | null; juros_rotativo_am?: number | null }
 export type Regra = { id: string; padrao: string; tipo_match: 'contem' | 'igual'; categoria_id: string; tipo_lancamento: string | null }
 export type Membro = { user_id: string; nome: string }
+export type Sazonal = { id: string; nome: string; valor_previsto: number; data_estimada: string; grupo_id: string | null }
 
 export type Lancamento = {
   id: string
@@ -34,16 +35,17 @@ export type Lancamento = {
   excluido_em: string | null
 }
 
-export type Base = { grupos: Grupo[]; categorias: Categoria[]; contas: Conta[]; cartoes: Cartao[]; regras: Regra[]; membros: Membro[] }
+export type Base = { grupos: Grupo[]; categorias: Categoria[]; contas: Conta[]; cartoes: Cartao[]; regras: Regra[]; membros: Membro[]; sazonais: Sazonal[] }
 
 export async function carregarBase(): Promise<Base> {
-  const [g, c, ct, cr, r, m] = await Promise.all([
+  const [g, c, ct, cr, r, m, sz] = await Promise.all([
     supabase.from('grupos').select('*').is('excluido_em', null).order('ordem'),
     supabase.from('categorias').select('*').is('excluido_em', null).order('nome'),
     supabase.from('contas_bancarias').select('*').is('excluido_em', null).order('apelido'),
     supabase.from('cartoes').select('*').is('excluido_em', null).order('apelido'),
     supabase.from('regras').select('*').is('excluido_em', null),
     supabase.from('membros').select('user_id,nome'),
+    supabase.from('sazonais').select('*').is('excluido_em', null).order('data_estimada'),
   ])
   return {
     grupos: (g.data ?? []) as Grupo[],
@@ -52,6 +54,7 @@ export async function carregarBase(): Promise<Base> {
     cartoes: (cr.data ?? []) as Cartao[],
     regras: (r.data ?? []) as Regra[],
     membros: (m.data ?? []) as Membro[],
+    sazonais: (sz.data ?? []) as Sazonal[],
   }
 }
 
@@ -134,4 +137,13 @@ export async function iaInterpretar(texto: string, base: Base): Promise<null | {
 export async function iaDisponivel(): Promise<boolean> {
   const { data, error } = await supabase.functions.invoke('ia', { body: { acao: 'status' } })
   return !error && !!data?.ativa
+}
+
+// Provisão mensal de um gasto sazonal: valor previsto dividido pelos meses que faltam (contando o mês atual).
+export function provisaoMensal(valor: number, dataEstimada: string, referencia = hoje()) {
+  const [y1, m1] = referencia.split('-').map(Number)
+  const [y2, m2] = dataEstimada.split('-').map(Number)
+  const meses = (y2 - y1) * 12 + (m2 - m1) + 1
+  if (meses <= 0) return { meses: 0, porMes: 0 }
+  return { meses, porMes: Math.round((valor / meses) * 100) / 100 }
 }

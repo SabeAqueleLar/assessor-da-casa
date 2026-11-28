@@ -29,6 +29,7 @@ export default function FormLancamento({ base, iaAtiva, existente, onSalvo, onCa
   const [fonte, setFonte] = useState<Fonte>(existente ? (existente.categorizado_por === 'regra' ? 'regra' : existente.categorizado_por === 'ia' ? 'ia' : 'manual') : 'manual')
   const [duvidaIa, setDuvidaIa] = useState(false)
   const [reembolso, setReembolso] = useState<Lancamento['reembolso']>(existente?.reembolso ?? null)
+  const [sazonalId, setSazonalId] = useState<string>((existente as unknown as { sazonal_id?: string } | undefined)?.sazonal_id ?? '')
   const [arquivo, setArquivo] = useState<File | null>(null)
   const [erro, setErro] = useState('')
   const [aviso, setAviso] = useState('')
@@ -109,7 +110,7 @@ export default function FormLancamento({ base, iaAtiva, existente, onSalvo, onCa
         conta_destino_id: tipo === 'transferencia' ? contaDestino : null,
         cartao_id: origem === 'cartao' && tipo === 'despesa' ? cartaoId : null,
         origem: tipo === 'transferencia' ? 'pix' : origem,
-        reembolso, anexo_path,
+        reembolso, anexo_path, sazonal_id: tipo === 'despesa' && sazonalId ? sazonalId : null,
       }
       const statusCat = fonte === 'ia' ? (duvidaIa ? 'duvida' : 'a_confirmar') : 'confirmada'
       if (existente) {
@@ -166,7 +167,7 @@ export default function FormLancamento({ base, iaAtiva, existente, onSalvo, onCa
   function limpar() {
     if (existente) return
     setTexto(''); setValor(''); setDescricao(''); setEstab(''); setData(hoje()); setParcelas('1')
-    setCategoriaId(''); setFonte('manual'); setDuvidaIa(false); setReembolso(null); setArquivo(null)
+    setCategoriaId(''); setFonte('manual'); setDuvidaIa(false); setReembolso(null); setArquivo(null); setSazonalId('')
     setAviso('Lançamento salvo.')
   }
 
@@ -244,6 +245,14 @@ export default function FormLancamento({ base, iaAtiva, existente, onSalvo, onCa
           </label>
           {fonte === 'regra' && categoriaId && <p className="dica">Categoria pela regra salva.</p>}
           {fonte === 'ia' && categoriaId && <p className="dica">{duvidaIa ? 'A IA ficou em dúvida: confira esta.' : 'Sugerida pela IA. Fica "a confirmar".'}</p>}
+          {tipo === 'despesa' && base.sazonais.length > 0 && (
+            <label>É um gasto sazonal?
+              <select value={sazonalId} onChange={(e) => setSazonalId(e.target.value)}>
+                <option value="">Não</option>
+                {base.sazonais.map((z) => <option key={z.id} value={z.id}>{z.nome}</option>)}
+              </select>
+            </label>
+          )}
           {tipo === 'despesa' && (
             <label>Reembolso
               <select value={reembolso ?? ''} onChange={(e) => setReembolso((e.target.value || null) as Lancamento['reembolso'])}>
