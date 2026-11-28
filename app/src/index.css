@@ -125,3 +125,5 @@ button:focus-visible, input:focus-visible { outline: 3px solid var(--teal); outl
 .ajuste-pct { display: grid; gap: 8px; padding: 10px; border: 1.5px dashed var(--cla); border-radius: 10px; }
 .ajuste-pct p { margin: 0; }
 .ajuste-pct select { flex: 1; min-height: 44px; border: 1.5px solid var(--line); border-radius: 10px; padding: 0 8px; font: inherit; font-size: 15px; background: var(--bg); color: var(--ink); }
+.comp { margin: 4px 0 0; font-size: 12px; color: var(--mut); }
+.comp .sobe { color: var(--cla); } .comp .desce { color: light-dark(#1d7a3e, #5fd08a); }

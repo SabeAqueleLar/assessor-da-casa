@@ -30,9 +30,30 @@ function Barra({ gasto, meta, projecao, ritmo }: { gasto: number; meta: number; 
   )
 }
 
+function Variacao({ atual, base, rotulo }: { atual: number; base: number; rotulo: string }) {
+  if (base <= 0) return atual > 0 ? <span>novo vs {rotulo}</span> : <span>= {rotulo}</span>
+  const dif = atual - base
+  const pct = Math.round((dif / base) * 100)
+  if (Math.abs(pct) < 1) return <span>= {rotulo}</span>
+  return <span className={dif > 0 ? 'sobe' : 'desce'}>{dif > 0 ? '▲' : '▼'} {brl(Math.abs(dif))} ({dif > 0 ? '+' : '−'}{Math.abs(pct)}%) vs {rotulo}</span>
+}
+
+function Comparativo({ atual, anterior, media, mesAtual, nomeMesAnt, nMeses }: { atual: number; anterior: number | null; media: number | null; mesAtual: boolean; nomeMesAnt: string; nMeses: number }) {
+  if (anterior == null && media == null) return <p className="comp">Sem histórico para comparar ainda.</p>
+  return (
+    <p className="comp">
+      {mesAtual && <span className="mut">Projeção </span>}
+      {anterior != null && <Variacao atual={atual} base={anterior} rotulo={nomeMesAnt} />}
+      {anterior != null && media != null && <span className="mut"> · </span>}
+      {media != null && <Variacao atual={atual} base={media} rotulo={nMeses > 1 ? `média de ${nMeses} meses` : 'média'} />}
+    </p>
+  )
+}
+
 export default function Orcamento({ base, recarregarBase }: { base: Base; recarregarBase: () => void }) {
   const [mes, setMes] = useState(() => new Date().toISOString().slice(0, 7))
   const [gastos, setGastos] = useState<Gasto[]>([])
+  const [anteriores, setAnteriores] = useState<Gasto[]>([])
   const [receitas, setReceitas] = useState<Receita[]>([])
   const [versao, setVersao] = useState<Versao>('principal')
   const [editPct, setEditPct] = useState<Record<string, string> | null>(null)
@@ -45,13 +66,18 @@ export default function Orcamento({ base, recarregarBase }: { base: Base; recarr
   const carregar = useCallback(async () => {
     const [y, m] = mes.split('-').map(Number)
     const fim = new Date(y, m, 0).getDate()
-    const [g, r, c] = await Promise.all([
+    const ini3 = new Date(y, m - 4, 1)
+    const iniAnt = `${ini3.getFullYear()}-${String(ini3.getMonth() + 1).padStart(2, '0')}-01`
+    const [g, r, c, a] = await Promise.all([
       supabase.from('lancamentos').select('categoria_id,valor,data').is('excluido_em', null).eq('tipo', 'despesa')
         .or('reembolso.is.null,reembolso.neq.reembolsado').gte('data', `${mes}-01`).lte('data', `${mes}-${fim}`),
       supabase.from('receitas_previstas').select('id,descricao,pessoa,valor,dia').is('excluido_em', null).eq('tipo', 'regular').eq('ativo', true),
       supabase.from('config').select('valor').eq('chave', 'orcamento_versao').maybeSingle(),
+      supabase.from('lancamentos').select('categoria_id,valor,data').is('excluido_em', null).eq('tipo', 'despesa')
+        .or('reembolso.is.null,reembolso.neq.reembolsado').gte('data', iniAnt).lt('data', `${mes}-01`),
     ])
     setGastos((g.data ?? []) as Gasto[])
+    setAnteriores((a.data ?? []) as Gasto[])
     setReceitas((r.data ?? []) as Receita[])
     if (c.data?.valor === 'alternativa' || c.data?.valor === 'personalizada') setVersao(c.data.valor)
   }, [mes])
@@ -74,6 +100,29 @@ export default function Orcamento({ base, recarregarBase }: { base: Base; recarr
     for (const g of gastos) { const k = g.categoria_id ?? 'sem'; mapa[k] = (mapa[k] ?? 0) + Number(g.valor) }
     return mapa
   }, [gastos])
+
+  // Histórico dos 3 meses anteriores, por mês e categoria. Só contam na média os meses que têm algum lançamento.
+  const hist = useMemo(() => {
+    const porMes: Record<string, Record<string, number>> = {}
+    for (const g of anteriores) {
+      const k = g.data.slice(0, 7)
+      porMes[k] ??= {}
+      const c = g.categoria_id ?? 'sem'
+      porMes[k][c] = (porMes[k][c] ?? 0) + Number(g.valor)
+    }
+    return porMes
+  }, [anteriores])
+  const dAnt = new Date(y, m - 2, 1)
+  const mesAnt = `${dAnt.getFullYear()}-${String(dAnt.getMonth() + 1).padStart(2, '0')}`
+  const nomeMesAnt = MESES[dAnt.getMonth()].slice(0, 3).toLowerCase()
+  const mesesComDados = Object.keys(hist)
+
+  function comparativo(catIds: string[], atual: number) {
+    const soma = (mapa?: Record<string, number>) => catIds.reduce((s, id) => s + (mapa?.[id] ?? 0), 0)
+    const anterior = hist[mesAnt] ? soma(hist[mesAnt]) : null
+    const media = mesesComDados.length ? mesesComDados.reduce((s, k) => s + soma(hist[k]), 0) / mesesComDados.length : null
+    return { atual, anterior, media }
+  }
 
   const grupos = base.grupos.map((g) => {
     const cats = base.categorias.filter((c) => c.grupo_id === g.id && c.tipo === 'despesa')
@@ -240,13 +289,15 @@ export default function Orcamento({ base, recarregarBase }: { base: Base; recarr
                 <span className="g-nome">{g.nome} <span className="mut sm">{g.pct}%{g.pct !== Number(g.pct_principal) ? <span className="ideal"> · ideal {Number(g.pct_principal)}%</span> : null}</span></span>
                 <span className="g-val">{brl(g.gasto)} <span className="mut sm">de {brl(g.meta)}</span></span>
               </button>
+              <Comparativo {...comparativo(g.cats.map((c) => c.id), g.projecao)} mesAtual={mesAtual} nomeMesAnt={nomeMesAnt} nMeses={mesesComDados.length} />
               <Barra gasto={g.gasto} meta={g.meta} projecao={g.projecao} ritmo={mesAtual ? ritmo : 1} />
               {(aberto === g.id || editando) && (
                 <ul className="cats">
                   {g.cats.map((c) => {
                     const gc = porCategoria[c.id] ?? 0
                     const lim = Number(c.limite ?? 0)
-                    if (!editando && !gc && !lim) return null
+                    const cmp = comparativo([c.id], projetar(gc))
+                    if (!editando && !gc && !lim && !cmp.anterior && !cmp.media) return null
                     return (
                       <li key={c.id}>
                         <div className="cat-cab">
@@ -256,6 +307,7 @@ export default function Orcamento({ base, recarregarBase }: { base: Base; recarr
                             : <span>{brl(gc)}{lim ? <span className="mut sm"> de {brl(lim)}</span> : ''}</span>}
                         </div>
                         {!editando && <Barra gasto={gc} meta={lim} projecao={projetar(gc)} ritmo={mesAtual ? ritmo : 1} />}
+                        {!editando && <Comparativo {...cmp} mesAtual={mesAtual} nomeMesAnt={nomeMesAnt} nMeses={mesesComDados.length} />}
                       </li>
                     )
                   })}
@@ -265,6 +317,7 @@ export default function Orcamento({ base, recarregarBase }: { base: Base; recarr
           ))}
         </ul>
         {semGrupo > 0 && <p className="mut sm">Sem categoria: {brl(semGrupo)}</p>}
+        <p className="mut sm">As comparações usam a projeção do mês em curso contra o total do mês anterior e a média dos até 3 meses anteriores com lançamentos.</p>
         <p className="mut sm">A projeção ainda trata todos os gastos como variáveis. Quando as contas fixas entrarem (etapa 11), elas passam a contar pelo valor agendado.</p>
       </div>
     </section>
