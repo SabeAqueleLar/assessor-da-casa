@@ -1,0 +1,196 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { supabase, brl } from '../lib/supabase'
+import type { Base } from '../lib/dados'
+import { numero } from '../lib/dados'
+
+const MESES = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro']
+
+type Gasto = { categoria_id: string | null; valor: number; data: string }
+type Receita = { id: string; descricao: string; pessoa: string; valor: number; dia: number | null }
+
+// Semáforo da especificação: verde até 90% da meta, amarelo até 100%, vermelho acima.
+function cor(proj: number, meta: number) {
+  if (!meta) return 'neutro'
+  const p = proj / meta
+  return p <= 0.9 ? 'verde' : p <= 1 ? 'amarelo' : 'vermelho'
+}
+
+function Barra({ gasto, meta, projecao, ritmo }: { gasto: number; meta: number; projecao: number; ritmo: number }) {
+  const escala = Math.max(meta, gasto, projecao, 1)
+  const c = cor(projecao, meta)
+  return (
+    <div className="barra" role="img" aria-label={`Gasto ${brl(gasto)} de ${brl(meta)}; projeção ${brl(projecao)}`}>
+      <span className="proj" style={{ width: `${Math.min(100, (projecao / escala) * 100)}%` }} />
+      <span className={`real ${c}`} style={{ width: `${Math.min(100, (gasto / escala) * 100)}%` }} />
+      {meta > 0 && <span className="meta" style={{ left: `${Math.min(100, (meta / escala) * 100)}%` }} />}
+      {meta > 0 && ritmo < 1 && <span className="ritmo" style={{ left: `${Math.min(100, ((meta * ritmo) / escala) * 100)}%` }} />}
+    </div>
+  )
+}
+
+export default function Orcamento({ base, recarregarBase }: { base: Base; recarregarBase: () => void }) {
+  const [mes, setMes] = useState(() => new Date().toISOString().slice(0, 7))
+  const [gastos, setGastos] = useState<Gasto[]>([])
+  const [receitas, setReceitas] = useState<Receita[]>([])
+  const [versao, setVersao] = useState<'principal' | 'alternativa'>('principal')
+  const [aberto, setAberto] = useState<string | null>(null)
+  const [editando, setEditando] = useState(false)
+  const [limites, setLimites] = useState<Record<string, string>>({})
+  const [novaRenda, setNovaRenda] = useState({ descricao: 'Salário', pessoa: 'Lucas', valor: '', dia: '15' })
+  const [erro, setErro] = useState('')
+
+  const carregar = useCallback(async () => {
+    const [y, m] = mes.split('-').map(Number)
+    const fim = new Date(y, m, 0).getDate()
+    const [g, r, c] = await Promise.all([
+      supabase.from('lancamentos').select('categoria_id,valor,data').is('excluido_em', null).eq('tipo', 'despesa')
+        .or('reembolso.is.null,reembolso.neq.reembolsado').gte('data', `${mes}-01`).lte('data', `${mes}-${fim}`),
+      supabase.from('receitas_previstas').select('id,descricao,pessoa,valor,dia').is('excluido_em', null).eq('tipo', 'regular').eq('ativo', true),
+      supabase.from('config').select('valor').eq('chave', 'orcamento_versao').maybeSingle(),
+    ])
+    setGastos((g.data ?? []) as Gasto[])
+    setReceitas((r.data ?? []) as Receita[])
+    if (c.data?.valor === 'alternativa') setVersao('alternativa')
+  }, [mes])
+
+  useEffect(() => { carregar() }, [carregar])
+
+  const [y, m] = mes.split('-').map(Number)
+  const diasMes = new Date(y, m, 0).getDate()
+  const hojeD = new Date()
+  const mesAtual = hojeD.getFullYear() === y && hojeD.getMonth() + 1 === m
+  const passado = new Date(y, m - 1, 1) < new Date(hojeD.getFullYear(), hojeD.getMonth(), 1)
+  const diasCorridos = mesAtual ? hojeD.getDate() : passado ? diasMes : 0
+  const ritmo = diasCorridos / diasMes
+  const projetar = (v: number) => (mesAtual && diasCorridos > 0 ? (v / diasCorridos) * diasMes : v)
+
+  const renda = receitas.reduce((s, r) => s + Number(r.valor), 0)
+
+  const porCategoria = useMemo(() => {
+    const mapa: Record<string, number> = {}
+    for (const g of gastos) { const k = g.categoria_id ?? 'sem'; mapa[k] = (mapa[k] ?? 0) + Number(g.valor) }
+    return mapa
+  }, [gastos])
+
+  const grupos = base.grupos.map((g) => {
+    const cats = base.categorias.filter((c) => c.grupo_id === g.id && c.tipo === 'despesa')
+    const gasto = cats.reduce((s, c) => s + (porCategoria[c.id] ?? 0), 0)
+    const pct = Number(versao === 'principal' ? g.pct_principal : g.pct_alternativa)
+    const meta = (renda * pct) / 100
+    return { ...g, pct, meta, gasto, projecao: projetar(gasto), cats }
+  })
+  const semGrupo = porCategoria['sem'] ?? 0
+  const totalGasto = gastos.reduce((s, g) => s + Number(g.valor), 0)
+  const totalProj = projetar(totalGasto)
+
+  async function trocarVersao(v: 'principal' | 'alternativa') {
+    setVersao(v)
+    await supabase.from('config').update({ valor: v }).eq('chave', 'orcamento_versao')
+  }
+
+  async function salvarLimites() {
+    for (const [id, v] of Object.entries(limites)) {
+      const n = v.trim() ? numero(v) : null
+      await supabase.from('categorias').update({ limite: n }).eq('id', id)
+    }
+    setEditando(false); setLimites({}); recarregarBase()
+  }
+
+  async function adicionarRenda(e: React.FormEvent) {
+    e.preventDefault(); setErro('')
+    const v = numero(novaRenda.valor)
+    if (!v) { setErro('Informe o valor.'); return }
+    const { error } = await supabase.from('receitas_previstas').insert({
+      descricao: novaRenda.descricao.trim() || 'Salário', pessoa: novaRenda.pessoa, tipo: 'regular', valor: v, dia: Number(novaRenda.dia),
+    })
+    if (error) { setErro('Não foi possível salvar.'); return }
+    setNovaRenda({ ...novaRenda, valor: '' }); carregar()
+  }
+
+  function mudarMes(k: number) {
+    const d = new Date(y, m - 1 + k, 1)
+    setMes(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`)
+  }
+
+  return (
+    <section className="pilha">
+      <div className="cartao">
+        <div className="cab">
+          <button className="sec" onClick={() => mudarMes(-1)} aria-label="Mês anterior">‹</button>
+          <h2 className="centro">{MESES[m - 1]} de {y}</h2>
+          <button className="sec" onClick={() => mudarMes(1)} aria-label="Próximo mês">›</button>
+        </div>
+        <div className="resumo">
+          <div><span className="mut sm">Renda regular</span><strong>{brl(renda)}</strong></div>
+          <div><span className="mut sm">Gasto até agora</span><strong>{brl(totalGasto)}</strong></div>
+          <div><span className="mut sm">{mesAtual ? 'Projeção do mês' : 'Total do mês'}</span><strong className={cor(totalProj, renda)}>{brl(totalProj)}</strong></div>
+        </div>
+        {mesAtual && renda > 0 && (
+          <p className="mut sm">Se o ritmo continuar, o mês fecha usando {Math.round((totalProj / renda) * 100)}% da renda regular. Hoje é o dia {diasCorridos} de {diasMes}.</p>
+        )}
+        <div className="legenda sm">
+          <span><i className="l-real" /> gasto</span><span><i className="l-proj" /> projeção</span><span><i className="l-meta" /> meta</span>{mesAtual && <span><i className="l-ritmo" /> onde deveria estar hoje</span>}
+        </div>
+        <div className="segmento duas-op" role="radiogroup" aria-label="Versão do método">
+          <button role="radio" aria-checked={versao === 'principal'} className={versao === 'principal' ? 'on' : ''} onClick={() => trocarVersao('principal')}>Versão principal</button>
+          <button role="radio" aria-checked={versao === 'alternativa'} className={versao === 'alternativa' ? 'on' : ''} onClick={() => trocarVersao('alternativa')}>Alternativa</button>
+        </div>
+      </div>
+
+      {renda === 0 && (
+        <div className="cartao destaque">
+          <h2>Cadastre a renda regular</h2>
+          <p className="mut sm">As metas de cada grupo são a % do método sobre a renda mensal regular (salários do dia 15 e do último dia). Cadastre um salário por vez.</p>
+          <form className="form" onSubmit={adicionarRenda}>
+            <div className="duas">
+              <label>Pessoa<select value={novaRenda.pessoa} onChange={(e) => setNovaRenda({ ...novaRenda, pessoa: e.target.value })}><option>Lucas</option><option>Thayla</option></select></label>
+              <label>Dia<select value={novaRenda.dia} onChange={(e) => setNovaRenda({ ...novaRenda, dia: e.target.value })}><option value="15">Dia 15</option><option value="31">Último dia</option></select></label>
+            </div>
+            <label>Valor líquido (R$)<input inputMode="decimal" value={novaRenda.valor} onChange={(e) => setNovaRenda({ ...novaRenda, valor: e.target.value })} /></label>
+            {erro && <p className="erro">{erro}</p>}
+            <button className="pri">Adicionar</button>
+          </form>
+        </div>
+      )}
+
+      <div className="cartao">
+        <div className="cab"><h2>Por grupo</h2>
+          {editando ? <button className="pri" onClick={salvarLimites}>Salvar metas</button> : <button className="sec" onClick={() => setEditando(true)}>Metas por categoria</button>}
+        </div>
+        <ul className="grupos">
+          {grupos.map((g) => (
+            <li key={g.id}>
+              <button className="grupo-cab" onClick={() => setAberto(aberto === g.id ? null : g.id)} aria-expanded={aberto === g.id}>
+                <span className="g-nome">{g.nome} <span className="mut sm">{g.pct}%</span></span>
+                <span className="g-val">{brl(g.gasto)} <span className="mut sm">de {brl(g.meta)}</span></span>
+              </button>
+              <Barra gasto={g.gasto} meta={g.meta} projecao={g.projecao} ritmo={mesAtual ? ritmo : 1} />
+              {(aberto === g.id || editando) && (
+                <ul className="cats">
+                  {g.cats.map((c) => {
+                    const gc = porCategoria[c.id] ?? 0
+                    const lim = Number(c.limite ?? 0)
+                    if (!editando && !gc && !lim) return null
+                    return (
+                      <li key={c.id}>
+                        <div className="cat-cab">
+                          <span>{c.nome}</span>
+                          {editando
+                            ? <input className="lim" inputMode="decimal" aria-label={`Meta de ${c.nome}`} placeholder="sem meta" defaultValue={c.limite != null ? String(c.limite).replace('.', ',') : ''} onChange={(e) => setLimites({ ...limites, [c.id]: e.target.value })} />
+                            : <span>{brl(gc)}{lim ? <span className="mut sm"> de {brl(lim)}</span> : ''}</span>}
+                        </div>
+                        {!editando && <Barra gasto={gc} meta={lim} projecao={projetar(gc)} ritmo={mesAtual ? ritmo : 1} />}
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
+            </li>
+          ))}
+        </ul>
+        {semGrupo > 0 && <p className="mut sm">Sem categoria: {brl(semGrupo)}</p>}
+        <p className="mut sm">A projeção ainda trata todos os gastos como variáveis. Quando as contas fixas entrarem (etapa 11), elas passam a contar pelo valor agendado.</p>
+      </div>
+    </section>
+  )
+}
