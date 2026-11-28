@@ -99,8 +99,33 @@ export default function Orcamento({ base, recarregarBase }: { base: Base; recarr
 
   const somaPct = editPct ? Object.values(editPct).reduce((s, v) => s + (numero(v) ?? 0), 0) : 0
 
+  const [grupoDiferenca, setGrupoDiferenca] = useState('')
+  const fechado = Math.abs(somaPct - 100) < 0.005
+  const r2 = (n: number) => Math.round(n * 100) / 100
+  const fmtPct = (n: number) => String(r2(n)).replace('.', ',')
+
+  // Distribui a diferença proporcionalmente ao peso de cada grupo; o resíduo do arredondamento vai para o maior grupo.
+  function ajustarProporcional() {
+    if (!editPct || somaPct <= 0) return
+    const ids = Object.keys(editPct)
+    const novos = ids.map((id) => r2(((numero(editPct[id]) ?? 0) / somaPct) * 100))
+    const resto = r2(100 - novos.reduce((a, b) => a + b, 0))
+    const maior = novos.indexOf(Math.max(...novos))
+    novos[maior] = r2(novos[maior] + resto)
+    setEditPct(Object.fromEntries(ids.map((id, i) => [id, fmtPct(novos[i])])))
+  }
+
+  // Coloca toda a diferença (falta ou sobra) num grupo escolhido.
+  function ajustarNoGrupo() {
+    if (!editPct || !grupoDiferenca) return
+    const atual = numero(editPct[grupoDiferenca]) ?? 0
+    const novo = r2(atual + (100 - somaPct))
+    if (novo < 0) return
+    setEditPct({ ...editPct, [grupoDiferenca]: fmtPct(novo) })
+  }
+
   async function salvarPct() {
-    if (!editPct) return
+    if (!editPct || !fechado) return
     for (const [id, v] of Object.entries(editPct)) {
       await supabase.from('grupos').update({ pct_personalizada: numero(v) ?? 0 }).eq('id', id)
     }
@@ -167,8 +192,23 @@ export default function Orcamento({ base, recarregarBase }: { base: Base; recarr
                 <span className="pct-campo"><input inputMode="decimal" aria-label={`Porcentagem de ${g.nome}`} value={editPct[g.id] ?? ''} onChange={(e) => setEditPct({ ...editPct, [g.id]: e.target.value })} />%</span>
               </div>
             ))}
-            <p className={`sm ${Math.abs(somaPct - 100) < 0.01 ? 'ok' : 'erro'}`}>Total: {somaPct.toLocaleString('pt-BR')}%{Math.abs(somaPct - 100) < 0.01 ? '' : ' (o ideal é somar 100%)'}</p>
-            <div className="linha"><button className="pri" onClick={salvarPct}>Salvar e usar</button><button className="sec" onClick={() => setEditPct(null)}>Cancelar</button></div>
+            <p className={`sm ${fechado ? 'ok' : 'erro'}`} role="status">
+              Total: {fmtPct(somaPct)}%{fechado ? ' ✓' : somaPct < 100 ? ` · faltam ${fmtPct(100 - somaPct)}%` : ` · sobram ${fmtPct(somaPct - 100)}%`}
+            </p>
+            {!fechado && (
+              <div className="ajuste-pct">
+                <p className="sm">Para salvar, o total precisa fechar em 100%. Ajuste os campos ou use uma das opções:</p>
+                <button type="button" className="sec" onClick={ajustarProporcional}>Distribuir a diferença proporcionalmente</button>
+                <div className="linha">
+                  <select aria-label="Grupo que recebe a diferença" value={grupoDiferenca} onChange={(e) => setGrupoDiferenca(e.target.value)}>
+                    <option value="">Colocar a diferença em…</option>
+                    {base.grupos.map((g) => <option key={g.id} value={g.id}>{g.nome}</option>)}
+                  </select>
+                  <button type="button" className="sec" disabled={!grupoDiferenca} onClick={ajustarNoGrupo}>Aplicar</button>
+                </div>
+              </div>
+            )}
+            <div className="linha"><button className="pri" disabled={!fechado} onClick={salvarPct}>Salvar e usar</button><button className="sec" onClick={() => setEditPct(null)}>Cancelar</button></div>
           </div>
         )}
       </div>
