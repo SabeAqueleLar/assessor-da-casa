@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import type { Base } from '../lib/dados'
 import { carregarBase, iaDisponivel } from '../lib/dados'
+import { marcarRelatorioVisto } from '../lib/notificacoes'
 import FormLancamento from './FormLancamento'
 import Lancamentos from './Lancamentos'
 import Mais from './Mais'
@@ -19,7 +20,11 @@ const ABAS: { id: Aba; nome: string }[] = [
 ]
 
 export default function Shell({ sessao, onBloquear }: { sessao: Session; onBloquear: () => void }) {
-  const [aba, setAba] = useState<Aba>('inicio')
+  // Abre na aba pedida pela notificação (?aba=contas, ?aba=orcamento, ?aba=lancar).
+  const [aba, setAba] = useState<Aba>(() => {
+    const a = new URLSearchParams(window.location.search).get('aba')
+    return (['inicio', 'lancar', 'contas', 'orcamento', 'mais'] as const).includes(a as Aba) ? (a as Aba) : 'inicio'
+  })
   const [base, setBase] = useState<Base | null>(null)
   const [iaAtiva, setIaAtiva] = useState(false)
   const [erro, setErro] = useState('')
@@ -29,6 +34,10 @@ export default function Shell({ sessao, onBloquear }: { sessao: Session; onBloqu
   }, [])
 
   useEffect(() => { recarregarBase(); iaDisponivel().then(setIaAtiva).catch(() => setIaAtiva(false)) }, [recarregarBase])
+  useEffect(() => {
+    marcarRelatorioVisto().catch(() => {})
+    if (window.location.search) window.history.replaceState(null, '', '/')
+  }, [])
 
   const nome = base?.membros.find((m) => m.user_id === sessao.user.id)?.nome ?? ''
   const semAcesso = base && !base.membros.some((m) => m.user_id === sessao.user.id)

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { supabase, brl } from '../lib/supabase'
 import type { Base, Lancamento } from '../lib/dados'
-import { fmtData, fmtDataHora, linkAnexo, normalizar } from '../lib/dados'
+import { fmtData, fmtDataHora, hoje, linkAnexo, normalizar } from '../lib/dados'
 import FormLancamento from './FormLancamento'
 
 const MESES = ['janeiro','fevereiro','março','abril','maio','junho','julho','agosto','setembro','outubro','novembro','dezembro']
@@ -23,6 +23,7 @@ export default function Lancamentos({ base, iaAtiva, recarregarBase }: { base: B
   const [historico, setHistorico] = useState<Hist[]>([])
   const [carregando, setCarregando] = useState(true)
   const [confirmaExcluir, setConfirmaExcluir] = useState(false)
+  const [semGasto, setSemGasto] = useState<string[]>([])
 
   const nomeCat = (id: string | null) => base.categorias.find((c) => c.id === id)?.nome ?? '—'
   const quem = (id: string | null) => base.membros.find((m) => m.user_id === id)?.nome ?? '—'
@@ -36,6 +37,8 @@ export default function Lancamentos({ base, iaAtiva, recarregarBase }: { base: B
       supabase.from('lancamentos').select('*').is('excluido_em', null).neq('status_categoria', 'confirmada').order('data', { ascending: false }).limit(50),
     ])
     setLista((l.data ?? []) as Lancamento[])
+    const { data: dsg } = await supabase.from('dias_sem_gasto').select('user_id').eq('data', hoje())
+    setSemGasto((dsg ?? []).map((d) => d.user_id as string))
     setPendentes((p.data ?? []) as Lancamento[])
     setCarregando(false)
   }, [mes])
@@ -75,6 +78,11 @@ export default function Lancamentos({ base, iaAtiva, recarregarBase }: { base: B
     if (!aberto) return
     await supabase.from('lancamentos').update({ excluido_em: new Date().toISOString() }).eq('id', aberto.id)
     setAberto(null); carregar()
+  }
+
+  async function marcarSemGasto() {
+    await supabase.from('dias_sem_gasto').upsert({ data: hoje() }, { onConflict: 'data,user_id', ignoreDuplicates: true })
+    carregar()
   }
 
   async function verAnexo(caminho: string) {
@@ -147,6 +155,14 @@ export default function Lancamentos({ base, iaAtiva, recarregarBase }: { base: B
 
   return (
     <section className="pilha">
+      {!lista.some((l) => l.data === hoje()) && (
+        <div className="cartao compacto">
+          {semGasto.length
+            ? <p className="ok sm">Hoje marcado como dia sem gastos por {semGasto.map((id) => quem(id)).join(' e ')}.</p>
+            : <div className="linha"><span className="mut sm">Nenhum lançamento hoje.</span><button className="sec" onClick={marcarSemGasto}>Dia sem gastos</button></div>}
+        </div>
+      )}
+
       {pendentes.length > 0 && (
         <div className="cartao destaque">
           <div className="cab"><h2>{pendentes.length} a confirmar</h2>

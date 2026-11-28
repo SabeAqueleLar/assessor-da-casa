@@ -4,6 +4,7 @@ import type { Base } from '../lib/dados'
 import { fmtData, fmtDataHora } from '../lib/dados'
 import Reembolsos from './Reembolsos'
 import Sazonais from './Sazonais'
+import { ativarPush, desativarPush, enviarTeste, estadoPush } from '../lib/notificacoes'
 
 type ItemLixeira = { tabela: 'lancamentos' | 'regras' | 'contas_bancarias' | 'receitas_previstas' | 'sazonais' | 'cartoes' | 'contas_fixas'; id: string; tipo: string; titulo: string; sub: string; excluido_em: string }
 
@@ -11,6 +12,12 @@ export default function Mais({ base, recarregarBase, iaAtiva }: { base: Base; re
   const [secao, setSecao] = useState<'menu' | 'lixeira' | 'regras' | 'reembolsos' | 'sazonais'>('menu')
   const [lixeira, setLixeira] = useState<ItemLixeira[]>([])
   const [confirmaApagar, setConfirmaApagar] = useState<string | null>(null)
+  const [push, setPush] = useState<string>('…')
+  const [msgPush, setMsgPush] = useState('')
+  useEffect(() => { estadoPush().then(setPush).catch(() => setPush('sem_suporte')) }, [])
+  async function ligar() { setMsgPush(''); const e = await ativarPush(); setMsgPush(e ?? 'Notificações ativadas neste celular.'); setPush(await estadoPush()) }
+  async function desligar() { await desativarPush(); setPush(await estadoPush()); setMsgPush('Notificações desativadas neste celular.') }
+  async function teste() { setMsgPush('Enviando…'); setMsgPush((await enviarTeste()) ? 'Teste enviado. Deve chegar em segundos.' : 'Não chegou: ative as notificações primeiro.') }
 
   const carregarLixeira = useCallback(async () => {
     const limite = new Date(Date.now() - 30 * 864e5).toISOString()
@@ -121,11 +128,20 @@ export default function Mais({ base, recarregarBase, iaAtiva }: { base: Base; re
         <button onClick={() => setSecao('lixeira')}>Lixeira</button>
       </div>
       <div className="cartao">
+        <h2>Notificações</h2>
+        <p className="mut sm">8h30: contas vencendo ou vencidas e reembolsos. 20h30: aviso se ninguém lançou nada e contas que vencem hoje. Domingo 19h: relatório da semana, repetido até você abrir o app.</p>
+        {push === 'ativo' && <div className="linha"><span className="ok sm">Ativas neste celular</span><button className="sec" onClick={teste}>Enviar teste</button><button className="link" onClick={desligar}>Desativar</button></div>}
+        {push === 'inativo' && <button className="pri" onClick={ligar}>Ativar notificações neste celular</button>}
+        {push === 'bloqueado' && <p className="erro sm">Bloqueadas no navegador. Libere em Configurações do Android › Apps › Chrome (ou Assessor) › Notificações.</p>}
+        {push === 'sem_suporte' && <p className="mut sm">Este navegador não suporta notificações. No Android, abra pelo Chrome ou pelo app instalado.</p>}
+        {msgPush && <p className="sm">{msgPush}</p>}
+      </div>
+      <div className="cartao">
         <h2>Inteligência artificial</h2>
         <p className="mut">{iaAtiva ? 'Ativa, com limite de US$ 2 por mês.' : 'Desligada: aguardando liberação da API. O app funciona com lançamento manual e regras.'}</p>
       </div>
       <div className="cartao">
-        <p className="mut sm">Em construção: avisos no celular e por e-mail (etapa 15) e exportação para planilha.</p>
+        <p className="mut sm">Em construção: avisos por e-mail e exportação para planilha.</p>
         <button className="sec" onClick={() => supabase.auth.signOut()}>Sair da conta</button>
       </div>
     </section>

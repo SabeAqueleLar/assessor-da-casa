@@ -1,0 +1,181 @@
+// Avisos do Assessor da Casa (push no celular).
+// Chamado pelo agendador (pg_cron) com o cabeçalho x-cron-secret, ou pelo app (usuário logado) para "enviar teste".
+// Ações: manha (8h30), noite (20h30), relatorio (domingo 19h/20h e repetições 9h/19h até ser visto), teste.
+import 'jsr:@supabase/functions-js/edge-runtime.d.ts'
+import { createClient } from 'npm:@supabase/supabase-js@2'
+import webpush from 'npm:web-push@3.6.7'
+
+const CORS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-cron-secret',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+}
+const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...CORS, 'Content-Type': 'application/json' } })
+const brl = (n: number) => (Number(n) || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
+
+// Brasil sem horário de verão: São Paulo = UTC−3.
+const agoraSP = () => new Date(Date.now() - 3 * 3600e3)
+const isoSP = (d = agoraSP()) => d.toISOString().slice(0, 10)
+const ddmm = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`
+function ultimoDomingo() { const d = agoraSP(); d.setUTCDate(d.getUTCDate() - d.getUTCDay()); return isoSP(d) }
+const diasEntre = (a: string, b: string) => Math.round((Date.parse(b + 'T12:00Z') - Date.parse(a + 'T12:00Z')) / 864e5)
+
+type Membro = { user_id: string; nome: string }
+type Msg = { titulo: string; corpo: string; url?: string; tag?: string }
+
+Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS })
+  const url = Deno.env.get('SUPABASE_URL')!
+  const db = createClient(url, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!)
+  const segredo = async (n: string) => (await db.rpc('obter_segredo', { nome: n })).data as string | null
+
+  const corpo = await req.json().catch(() => ({}))
+  const acao = String(corpo.acao ?? '')
+
+  // Autorização: agendador (segredo) ou membro logado (só para "teste").
+  let soUsuario: string | null = null
+  const cron = req.headers.get('x-cron-secret')
+  if (cron) {
+    if (cron !== (await segredo('cron_secret'))) return json({ erro: 'nao_autorizado' }, 401)
+  } else {
+    const u = createClient(url, Deno.env.get('SUPABASE_ANON_KEY')!, { global: { headers: { Authorization: req.headers.get('Authorization') ?? '' } } })
+    const { data: m } = await u.rpc('is_membro')
+    const { data: a } = await u.auth.getUser()
+    if (!m || !a.user || acao !== 'teste') return json({ erro: 'nao_autorizado' }, 401)
+    soUsuario = a.user.id
+  }
+
+  webpush.setVapidDetails('mailto:lucasullmann08@gmail.com', (await segredo('vapid_public'))!, (await segredo('vapid_private'))!)
+  const { data: membros } = await db.from('membros').select('user_id,nome')
+  const lista = (membros ?? []) as Membro[]
+
+  async function enviar(userIds: string[], msg: Msg, tipo: string, chave?: string) {
+    const { data: subs } = await db.from('push_inscricoes').select('id,user_id,endpoint,chaves').in('user_id', userIds)
+    let ok = 0
+    for (const s of subs ?? []) {
+      try {
+        await webpush.sendNotification({ endpoint: s.endpoint, keys: s.chaves }, JSON.stringify(msg), { TTL: 6 * 3600 })
+        ok++
+      } catch (e) {
+        const st = (e as { statusCode?: number }).statusCode
+        if (st === 404 || st === 410) await db.from('push_inscricoes').delete().eq('id', s.id)
+      }
+    }
+    for (const uid of userIds) await db.from('avisos_enviados').insert({ tipo, user_id: uid, chave: chave ?? null })
+    return ok
+  }
+
+  const hoje = isoSP()
+  const todos = lista.map((m) => m.user_id)
+
+  if (acao === 'teste') {
+    const n = await enviar([soUsuario!], { titulo: 'Assessor da Casa', corpo: 'Notificações funcionando neste celular. ✓', url: '/' }, 'teste')
+    return json({ enviados: n })
+  }
+
+  // ---------- contas a vencer / vencidas sem comprovante
+  async function linhasVencimentos(soHoje: boolean) {
+    let q = db.from('vencimentos').select('descricao,valor,vencimento').is('excluido_em', null).eq('status', 'aberta')
+    q = soHoje ? q.eq('vencimento', hoje) : q.lte('vencimento', hoje)
+    const { data } = await q.order('vencimento')
+    return (data ?? []).map((v) => {
+      const d = diasEntre(v.vencimento, hoje)
+      const valor = v.valor != null ? ` (${brl(v.valor)})` : ''
+      return d <= 0 ? `${v.descricao}${valor} vence hoje` : `${v.descricao}${valor} venceu há ${d} dia${d === 1 ? '' : 's'}, sem comprovante`
+    })
+  }
+
+  if (acao === 'manha') {
+    const partes: string[] = []
+    const vencs = await linhasVencimentos(false)
+    if (vencs.length) partes.push(vencs.slice(0, 4).join('; ') + (vencs.length > 4 ? ` e mais ${vencs.length - 4}` : ''))
+    const { data: reemb } = await db.from('lancamentos').select('valor,reembolso').is('excluido_em', null).in('reembolso', ['solicitar', 'aguardando'])
+    const solicitar = (reemb ?? []).filter((r) => r.reembolso === 'solicitar')
+    const aguardando = (reemb ?? []).filter((r) => r.reembolso === 'aguardando')
+    if (solicitar.length) partes.push(`Solicitar reembolso: ${solicitar.length} gasto${solicitar.length > 1 ? 's' : ''} (${brl(solicitar.reduce((s, r) => s + Number(r.valor), 0))})`)
+    if (aguardando.length) {
+      const { data: ult } = await db.from('avisos_enviados').select('em').eq('tipo', 'reembolso_aguardando').order('em', { ascending: false }).limit(1)
+      const ultimo = ult?.[0]?.em ? isoSP(new Date(Date.parse(ult[0].em) - 3 * 3600e3)) : null
+      if (!ultimo || diasEntre(ultimo, hoje) >= 3) {
+        partes.push(`Aguardando reembolso: ${aguardando.length} (${brl(aguardando.reduce((s, r) => s + Number(r.valor), 0))})`)
+        await db.from('avisos_enviados').insert({ tipo: 'reembolso_aguardando', chave: hoje })
+      }
+    }
+    if (!partes.length) return json({ enviado: false, motivo: 'nada pendente' })
+    const n = await enviar(todos, { titulo: 'Contas e pendências de hoje', corpo: partes.join(' · '), url: '/?aba=contas', tag: 'manha' }, 'manha', hoje)
+    return json({ enviados: n })
+  }
+
+  if (acao === 'noite') {
+    const inicio = new Date(Date.parse(hoje + 'T00:00:00Z') + 3 * 3600e3).toISOString()
+    const { data: lancHoje } = await db.from('lancamentos').select('criado_por').is('excluido_em', null).gte('criado_em', inicio)
+    const { data: semGasto } = await db.from('dias_sem_gasto').select('user_id').eq('data', hoje)
+    const vencs = await linhasVencimentos(true)
+    const resultados: Record<string, number> = {}
+    const nada = !(lancHoje ?? []).length && !(semGasto ?? []).length
+    const partes: string[] = []
+    if (nada) partes.push('Hoje não teve nenhum lançamento. Teve gasto? Se não teve, marque "Dia sem gastos".')
+    if (vencs.length) partes.push(`Atenção: ${vencs.join('; ')}.`)
+    if (partes.length) resultados.casal = await enviar(todos, { titulo: nada ? 'Teve gasto hoje?' : 'Conta vencendo hoje', corpo: partes.join(' '), url: nada ? '/?aba=lancar' : '/?aba=contas', tag: 'noite' }, 'noite', hoje)
+
+    // Aviso individual: 2 dias sem lançar nada.
+    const doisDias = new Date(Date.parse(hoje + 'T00:00:00Z') + 3 * 3600e3 - 864e5).toISOString()
+    const { data: recentes } = await db.from('lancamentos').select('criado_por').gte('criado_em', doisDias)
+    const { data: dsg } = await db.from('dias_sem_gasto').select('user_id').gte('data', isoSP(new Date(agoraSP().getTime() - 864e5)))
+    for (const m of lista) {
+      const lancou = (recentes ?? []).some((r) => r.criado_por === m.user_id) || (dsg ?? []).some((r) => r.user_id === m.user_id)
+      if (!lancou) resultados[m.nome] = await enviar([m.user_id], { titulo: `${m.nome}, 2 dias sem lançar`, corpo: 'Que tal registrar os gastos de ontem e de hoje?', url: '/?aba=lancar', tag: 'individual' }, 'dois_dias', hoje)
+    }
+    return json(resultados)
+  }
+
+  if (acao === 'relatorio') {
+    const referencia = ultimoDomingo()
+    const { data: vistos } = await db.from('relatorio_vistos').select('user_id').eq('referencia', referencia)
+    const pendentes = todos.filter((id) => !(vistos ?? []).some((v) => v.user_id === id))
+    if (!pendentes.length) return json({ enviado: false, motivo: 'todos já viram' })
+
+    // Resumo do mês: renda regular, gasto, projeção (fixos pelo valor; variáveis pelo ritmo) e grupos acima da meta.
+    const mes = hoje.slice(0, 7)
+    const [y, m] = mes.split('-').map(Number)
+    const diasMes = new Date(Date.UTC(y, m, 0)).getUTCDate()
+    const dia = Number(hoje.slice(8, 10))
+    const [{ data: grupos }, { data: cats }, { data: gastos }, { data: abertos }, { data: receitas }, { data: cfg }] = await Promise.all([
+      db.from('grupos').select('id,nome,pct_principal,pct_alternativa,pct_personalizada').is('excluido_em', null),
+      db.from('categorias').select('id,grupo_id').is('excluido_em', null),
+      db.from('lancamentos').select('categoria_id,valor,vencimento_id,reembolso').is('excluido_em', null).eq('tipo', 'despesa').gte('data', `${mes}-01`).lte('data', `${mes}-${diasMes}`),
+      db.from('vencimentos').select('categoria_id,valor').is('excluido_em', null).eq('status', 'aberta').gte('vencimento', `${mes}-01`).lte('vencimento', `${mes}-${diasMes}`),
+      db.from('receitas_previstas').select('valor').is('excluido_em', null).eq('tipo', 'regular').eq('ativo', true),
+      db.from('config').select('valor').eq('chave', 'orcamento_versao').maybeSingle(),
+    ])
+    const versao = cfg?.valor ?? 'principal'
+    const renda = (receitas ?? []).reduce((s, r) => s + Number(r.valor), 0)
+    const grupoDe = (cid: string | null) => (cats ?? []).find((c) => c.id === cid)?.grupo_id ?? null
+    const porGrupo: Record<string, { gasto: number; variavel: number; fixo: number }> = {}
+    let total = 0
+    for (const g of (gastos ?? []).filter((x) => x.reembolso !== 'reembolsado')) {
+      const k = grupoDe(g.categoria_id) ?? 'sem'
+      const o = (porGrupo[k] ??= { gasto: 0, variavel: 0, fixo: 0 })
+      o.gasto += Number(g.valor); total += Number(g.valor)
+      if (g.vencimento_id) o.fixo += Number(g.valor); else o.variavel += Number(g.valor)
+    }
+    for (const a of abertos ?? []) { const k = grupoDe(a.categoria_id) ?? 'sem'; (porGrupo[k] ??= { gasto: 0, variavel: 0, fixo: 0 }).fixo += Number(a.valor ?? 0) }
+    const proj = (o?: { variavel: number; fixo: number }) => (o ? (o.variavel / Math.max(dia, 1)) * diasMes + o.fixo : 0)
+    const totalProj = Object.values(porGrupo).reduce((s, o) => s + proj(o), 0)
+    const estourando: string[] = []
+    for (const g of grupos ?? []) {
+      const pct = Number(versao === 'alternativa' ? g.pct_alternativa : versao === 'personalizada' ? (g.pct_personalizada ?? g.pct_principal) : g.pct_principal)
+      const meta = (renda * pct) / 100
+      const p = proj(porGrupo[g.id])
+      if (meta > 0 && p > meta) estourando.push(`${g.nome} (+${brl(p - meta)})`)
+    }
+    const sinal = renda > 0 ? (totalProj / renda <= 0.9 ? '🟢' : totalProj / renda <= 1 ? '🟡' : '🔴') : ''
+    const corpoMsg = renda > 0
+      ? `${sinal} Gasto no mês: ${brl(total)}. Projeção: ${brl(totalProj)} de ${brl(renda)} (${Math.round((totalProj / renda) * 100)}%).${estourando.length ? ` Acima da meta: ${estourando.join(', ')}.` : ' Todos os grupos dentro da meta.'} Toque para ver.`
+      : `Gasto no mês: ${brl(total)}. Cadastre a renda regular para ver metas e projeção. Toque para ver.`
+    const n = await enviar(pendentes, { titulo: `Relatório da semana · ${ddmm(referencia)}`, corpo: corpoMsg, url: '/?aba=orcamento', tag: 'relatorio' }, 'relatorio', referencia)
+    return json({ enviados: n, pendentes: pendentes.length })
+  }
+
+  return json({ erro: 'acao_desconhecida' }, 400)
+})
