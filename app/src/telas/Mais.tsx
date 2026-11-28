@@ -14,10 +14,11 @@ export default function Mais({ base, recarregarBase, iaAtiva }: { base: Base; re
   const [confirmaApagar, setConfirmaApagar] = useState<string | null>(null)
   const [push, setPush] = useState<string>('…')
   const [msgPush, setMsgPush] = useState('')
-  useEffect(() => { estadoPush().then(setPush).catch(() => setPush('sem_suporte')) }, [])
+  // Se o celular já está inscrito, reenvia a inscrição ao servidor (garante que ela exista lá).
+  useEffect(() => { estadoPush().then(async (e) => { if (e === 'ativo') await ativarPush(); setPush(e) }).catch(() => setPush('sem_suporte')) }, [])
   async function ligar() { setMsgPush(''); const e = await ativarPush(); setMsgPush(e ?? 'Notificações ativadas neste celular.'); setPush(await estadoPush()) }
   async function desligar() { await desativarPush(); setPush(await estadoPush()); setMsgPush('Notificações desativadas neste celular.') }
-  async function teste() { setMsgPush('Enviando…'); setMsgPush((await enviarTeste()) ? 'Teste enviado. Deve chegar em segundos.' : 'Não chegou: ative as notificações primeiro.') }
+  async function teste() { setMsgPush('Enviando…'); const r = await enviarTeste(); setMsgPush(r.ok ? 'Teste enviado. Deve chegar em segundos.' : `Não chegou. ${r.detalhe}`) }
 
   const carregarLixeira = useCallback(async () => {
     const limite = new Date(Date.now() - 30 * 864e5).toISOString()

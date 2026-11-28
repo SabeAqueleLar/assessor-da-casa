@@ -3,7 +3,6 @@
 // Ações: manha (8h30), noite (20h30), relatorio (domingo 19h/20h e repetições 9h/19h até ser visto), teste.
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts'
 import { createClient } from 'npm:@supabase/supabase-js@2'
-import webpush from 'npm:web-push@3.6.7'
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -19,6 +18,54 @@ const isoSP = (d = agoraSP()) => d.toISOString().slice(0, 10)
 const ddmm = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`
 function ultimoDomingo() { const d = agoraSP(); d.setUTCDate(d.getUTCDate() - d.getUTCDay()); return isoSP(d) }
 const diasEntre = (a: string, b: string) => Math.round((Date.parse(b + 'T12:00Z') - Date.parse(a + 'T12:00Z')) / 864e5)
+
+// ---------- Web Push nativo (RFC 8291 aes128gcm + VAPID RFC 8292), só com WebCrypto.
+const b64u = {
+  dec(s: string) { const p = '='.repeat((4 - (s.length % 4)) % 4); return Uint8Array.from(atob((s + p).replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0)) },
+  enc(b: Uint8Array) { let s = ''; for (const x of b) s += String.fromCharCode(x); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') },
+}
+const te = new TextEncoder()
+const junta = (...ps: Uint8Array[]) => { const r = new Uint8Array(ps.reduce((n, p) => n + p.length, 0)); let o = 0; for (const p of ps) { r.set(p, o); o += p.length } return r }
+async function hkdf(salt: Uint8Array, ikm: Uint8Array, info: Uint8Array, len: number) {
+  const k = await crypto.subtle.importKey('raw', ikm, 'HKDF', false, ['deriveBits'])
+  return new Uint8Array(await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt, info }, k, len * 8))
+}
+async function chavesVapid(pub: string, priv: string) {
+  const p = b64u.dec(pub)
+  const jwk = { kty: 'EC', crv: 'P-256', x: b64u.enc(p.slice(1, 33)), y: b64u.enc(p.slice(33, 65)), d: priv, ext: true }
+  return { pub, privada: await crypto.subtle.importKey('jwk', jwk, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']) }
+}
+async function jwtVapid(aud: string, sub: string, privada: CryptoKey) {
+  const cab = b64u.enc(te.encode(JSON.stringify({ typ: 'JWT', alg: 'ES256' })))
+  const corpo = b64u.enc(te.encode(JSON.stringify({ aud, exp: Math.floor(Date.now() / 1000) + 12 * 3600, sub })))
+  const ass = new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, privada, te.encode(`${cab}.${corpo}`)))
+  return `${cab}.${corpo}.${b64u.enc(ass)}`
+}
+async function cifrar(payload: string, p256dh: string, auth: string) {
+  const uaPub = b64u.dec(p256dh), segredoAuth = b64u.dec(auth)
+  const par = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits'])
+  const asPub = new Uint8Array(await crypto.subtle.exportKey('raw', par.publicKey))
+  const uaKey = await crypto.subtle.importKey('raw', uaPub, { name: 'ECDH', namedCurve: 'P-256' }, false, [])
+  const compartilhado = new Uint8Array(await crypto.subtle.deriveBits({ name: 'ECDH', public: uaKey }, par.privateKey, 256))
+  const ikm = await hkdf(segredoAuth, compartilhado, junta(te.encode('WebPush: info\0'), uaPub, asPub), 32)
+  const salt = crypto.getRandomValues(new Uint8Array(16))
+  const cek = await hkdf(salt, ikm, te.encode('Content-Encoding: aes128gcm\0'), 16)
+  const nonce = await hkdf(salt, ikm, te.encode('Content-Encoding: nonce\0'), 12)
+  const k = await crypto.subtle.importKey('raw', cek, 'AES-GCM', false, ['encrypt'])
+  const cifrado = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce }, k, junta(te.encode(payload), new Uint8Array([2]))))
+  const rs = new Uint8Array([0, 0, 16, 0])
+  return junta(salt, rs, new Uint8Array([asPub.length]), asPub, cifrado)
+}
+async function enviarPush(endpoint: string, chaves: { p256dh: string; auth: string }, payload: string, vapid: { pub: string; privada: CryptoKey }, sub: string) {
+  const jwt = await jwtVapid(new URL(endpoint).origin, sub, vapid.privada)
+  const corpo = await cifrar(payload, chaves.p256dh, chaves.auth)
+  const r = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Encoding': 'aes128gcm', 'Content-Type': 'application/octet-stream', TTL: String(6 * 3600), Urgency: 'normal', Authorization: `vapid t=${jwt}, k=${vapid.pub}` },
+    body: corpo,
+  })
+  if (!r.ok) { const t = await r.text().catch(() => ''); throw { statusCode: r.status, body: t } }
+}
 
 type Membro = { user_id: string; nome: string }
 type Msg = { titulo: string; corpo: string; url?: string; tag?: string }
@@ -45,20 +92,24 @@ Deno.serve(async (req) => {
     soUsuario = a.user.id
   }
 
-  webpush.setVapidDetails('mailto:lucasullmann08@gmail.com', (await segredo('vapid_public'))!, (await segredo('vapid_private'))!)
+  const vapid = await chavesVapid((await segredo('vapid_public'))!, (await segredo('vapid_private'))!)
   const { data: membros } = await db.from('membros').select('user_id,nome')
   const lista = (membros ?? []) as Membro[]
 
+  const falhas: { status: number | null; corpo: string; host: string }[] = []
   async function enviar(userIds: string[], msg: Msg, tipo: string, chave?: string) {
     const { data: subs } = await db.from('push_inscricoes').select('id,user_id,endpoint,chaves').in('user_id', userIds)
     let ok = 0
     for (const s of subs ?? []) {
       try {
-        await webpush.sendNotification({ endpoint: s.endpoint, keys: s.chaves }, JSON.stringify(msg), { TTL: 6 * 3600 })
+        await enviarPush(s.endpoint, s.chaves, JSON.stringify(msg), vapid, 'mailto:lucasullmann08@gmail.com')
         ok++
       } catch (e) {
-        const st = (e as { statusCode?: number }).statusCode
-        if (st === 404 || st === 410) await db.from('push_inscricoes').delete().eq('id', s.id)
+        const err = e as { statusCode?: number; body?: string; message?: string }
+        falhas.push({ status: err.statusCode ?? null, corpo: String(err.body ?? err.message ?? e).slice(0, 300), host: new URL(s.endpoint).host })
+        console.error('push falhou', err.statusCode, err.body ?? err.message)
+        // Só remove inscrição quando o serviço de push diz que ela não existe mais.
+        if (err.statusCode === 410) await db.from('push_inscricoes').delete().eq('id', s.id)
       }
     }
     for (const uid of userIds) await db.from('avisos_enviados').insert({ tipo, user_id: uid, chave: chave ?? null })
@@ -70,7 +121,7 @@ Deno.serve(async (req) => {
 
   if (acao === 'teste') {
     const n = await enviar([soUsuario!], { titulo: 'Assessor da Casa', corpo: 'Notificações funcionando neste celular. ✓', url: '/' }, 'teste')
-    return json({ enviados: n })
+    return json({ enviados: n, falhas })
   }
 
   // ---------- contas a vencer / vencidas sem comprovante

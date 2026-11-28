@@ -38,9 +38,12 @@ export async function desativarPush() {
   if (sub) { await supabase.from('push_inscricoes').delete().eq('endpoint', sub.endpoint); await sub.unsubscribe() }
 }
 
-export async function enviarTeste() {
+export async function enviarTeste(): Promise<{ ok: boolean; detalhe: string }> {
   const { data, error } = await supabase.functions.invoke('avisos', { body: { acao: 'teste' } })
-  return !error && (data?.enviados ?? 0) > 0
+  if (error) return { ok: false, detalhe: 'Falha ao chamar o servidor.' }
+  if ((data?.enviados ?? 0) > 0) return { ok: true, detalhe: '' }
+  const f = data?.falhas?.[0]
+  return { ok: false, detalhe: f ? `Serviço de push respondeu ${f.status ?? 'erro'}: ${f.corpo}` : 'Nenhuma inscrição deste celular no servidor. Toque em Desativar e ative de novo.' }
 }
 
 // "Visto" do relatório semanal: vale a partir do domingo às 19h (horário de São Paulo).
