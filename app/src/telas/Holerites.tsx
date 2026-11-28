@@ -3,7 +3,7 @@ import { supabase, brl } from '../lib/supabase'
 import type { Base } from '../lib/dados'
 import { enviarAnexo, hoje, linkAnexo, numero } from '../lib/dados'
 
-export type ReceitaH = { id: string; descricao: string; pessoa: string; tipo: 'regular' | 'pontual'; valor: number; conta_id: string | null; base_definida_em?: string | null }
+export type ReceitaH = { id: string; descricao: string; pessoa: string; tipo: 'regular' | 'pontual'; valor: number; conta_id: string | null; dia?: number | null; base_definida_em?: string | null }
 type Item = { descricao: string; tipo: 'acrescimo' | 'desconto'; valor: number }
 type Holerite = { id: string; competencia: string; valor_liquido: number; base_na_epoca: number | null; define_base: boolean; itens: Item[]; arquivo_path: string | null }
 
@@ -65,7 +65,7 @@ export function ReceberForm({ r, base, onFim }: { r: ReceitaH; base: Base; onFim
         <label>Caiu na conta<select value={contaId} onChange={(e) => setContaId(e.target.value)}><option value="">Escolha</option>{base.contas.map((c) => <option key={c.id} value={c.id}>{c.apelido}</option>)}</select></label>
         {r.tipo === 'regular' && <label>Mês do holerite<input type="month" value={competencia} onChange={(e) => setCompetencia(e.target.value)} /></label>}
       </div>
-      <label>{r.tipo === 'regular' ? 'Holerite (foto ou PDF)' : 'Comprovante (opcional)'}<input type="file" accept="image/*,application/pdf" onChange={(e) => setArquivo(e.target.files?.[0] ?? null)} /></label>
+      <label>{r.tipo === 'regular' ? `Holerite do ${r.dia === 31 ? 'último dia' : `dia ${r.dia ?? ''}`} · ${r.pessoa} (foto ou PDF)` : 'Comprovante (opcional)'}<input type="file" accept="image/*,application/pdf" onChange={(e) => setArquivo(e.target.files?.[0] ?? null)} /></label>
       {primeiro && <p className="dica">Primeiro holerite desta receita: o valor líquido informado passa a ser o salário-base (usado nas metas do orçamento).</p>}
 
       {r.tipo === 'regular' && !primeiro && (

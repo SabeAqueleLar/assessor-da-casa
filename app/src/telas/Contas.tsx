@@ -13,7 +13,12 @@ type Receita = {
 type Mov = { tipo: string; valor: number; data: string; conta_id: string | null; conta_destino_id: string | null; cartao_id: string | null; receita_prevista_id: string | null }
 
 const vazioConta = { id: '', banco: '', apelido: '', titular: 'Lucas', tipo: 'corrente', final4: '', saldo: '', data_saldo: hoje() }
-const vazioReceita = { id: '', descricao: '', pessoa: 'Lucas', tipo: 'regular' as 'regular' | 'pontual', valor: '', dia: '15', data: hoje(), conta_id: '', destino_deposito: '' }
+const vazioReceita = {
+  id: '', descricao: '', pessoa: 'Lucas', tipo: 'regular' as 'regular' | 'pontual', valor: '', dia: '15', data: hoje(), conta_id: '', destino_deposito: '',
+  pagamentos: [{ dia: '15', valor: '' }, { dia: '31', valor: '' }] as { dia: string; valor: string }[],
+}
+const DIAS_PADRAO: Record<number, string[]> = { 1: ['31'], 2: ['15', '31'], 3: ['10', '20', '31'], 4: ['7', '15', '22', '31'] }
+const nomeDia = (d: string | number) => (String(d) === '31' ? 'último dia' : `dia ${d}`)
 
 export default function Contas({ base, recarregarBase }: { base: Base; recarregarBase: () => void }) {
   const [movs, setMovs] = useState<Mov[]>([])
@@ -85,6 +90,20 @@ export default function Contas({ base, recarregarBase }: { base: Base; recarrega
   async function salvarReceita(e: React.FormEvent) {
     e.preventDefault(); setErro('')
     if (!formReceita) return
+    // Receita recorrente nova com vários pagamentos no mês: cria uma receita por pagamento (cada uma com seu holerite e sua base).
+    if (!formReceita.id && formReceita.tipo === 'regular') {
+      const pags = formReceita.pagamentos
+      if (pags.some((p) => !numero(p.valor))) { setErro('Informe o valor líquido de cada pagamento.'); return }
+      if (new Set(pags.map((p) => p.dia)).size !== pags.length) { setErro('Cada pagamento precisa de um dia diferente.'); return }
+      const desc = formReceita.descricao.trim() || 'Salário'
+      const linhas = pags.map((p) => ({
+        descricao: pags.length > 1 ? `${desc} (${nomeDia(p.dia)})` : desc, pessoa: formReceita.pessoa, tipo: 'regular', valor: numero(p.valor),
+        dia: Number(p.dia), data: null, conta_id: formReceita.conta_id || null, destino_deposito: null,
+      }))
+      const { error } = await supabase.from('receitas_previstas').insert(linhas)
+      if (error) { setErro('Não foi possível salvar.'); return }
+      setFormReceita(null); carregar(); return
+    }
     const v = numero(formReceita.valor)
     if (!v) { setErro('Informe o valor.'); return }
     const dados = {
@@ -179,19 +198,43 @@ export default function Contas({ base, recarregarBase }: { base: Base; recarrega
         {formReceita && (
           <form className="form bloco" onSubmit={salvarReceita}>
             <div className="segmento duas-op" role="radiogroup" aria-label="Tipo de receita">
-              <button type="button" role="radio" aria-checked={formReceita.tipo === 'regular'} className={formReceita.tipo === 'regular' ? 'on' : ''} onClick={() => setFormReceita({ ...formReceita, tipo: 'regular' })}>Todo mês</button>
+              <button type="button" role="radio" aria-checked={formReceita.tipo === 'regular'} className={formReceita.tipo === 'regular' ? 'on' : ''} onClick={() => setFormReceita({ ...formReceita, tipo: 'regular' })}>Recorrente</button>
               <button type="button" role="radio" aria-checked={formReceita.tipo === 'pontual'} className={formReceita.tipo === 'pontual' ? 'on' : ''} onClick={() => setFormReceita({ ...formReceita, tipo: 'pontual' })}>Pontual (13º, PLR…)</button>
             </div>
             <div className="duas">
               <label>Descrição<input value={formReceita.descricao} onChange={(e) => setFormReceita({ ...formReceita, descricao: e.target.value })} placeholder={formReceita.tipo === 'regular' ? 'Salário' : 'Ex.: PLR'} /></label>
               <label>Pessoa<select value={formReceita.pessoa} onChange={(e) => setFormReceita({ ...formReceita, pessoa: e.target.value })}><option>Lucas</option><option>Thayla</option><option>Conjunta</option></select></label>
             </div>
+            {formReceita.tipo === 'regular' && !formReceita.id ? (
+              <>
+                <label>Quantas vezes por mês
+                  <select value={formReceita.pagamentos.length} onChange={(e) => {
+                    const n = Number(e.target.value)
+                    setFormReceita({ ...formReceita, pagamentos: DIAS_PADRAO[n].map((d, i) => ({ dia: d, valor: formReceita.pagamentos[i]?.valor ?? '' })) })
+                  }}>
+                    {[1, 2, 3, 4].map((n) => <option key={n} value={n}>{n === 1 ? '1 vez' : `${n} vezes`}</option>)}
+                  </select>
+                </label>
+                {formReceita.pagamentos.map((p, i) => (
+                  <div className="duas" key={i}>
+                    <label>{formReceita.pagamentos.length > 1 ? `${i + 1}º pagamento: dia` : 'Dia'}
+                      <select value={p.dia} onChange={(e) => setFormReceita({ ...formReceita, pagamentos: formReceita.pagamentos.map((x, j) => j === i ? { ...x, dia: e.target.value } : x) })}>
+                        <option value="31">Último dia</option>{Array.from({ length: 28 }, (_, k) => k + 1).map((d) => <option key={d} value={d}>Dia {d}</option>)}
+                      </select>
+                    </label>
+                    <label>Valor líquido (R$)<input inputMode="decimal" value={p.valor} onChange={(e) => setFormReceita({ ...formReceita, pagamentos: formReceita.pagamentos.map((x, j) => j === i ? { ...x, valor: e.target.value } : x) })} placeholder="Estimado" /></label>
+                  </div>
+                ))}
+                <p className="mut sm">Cada pagamento vira uma receita com o seu holerite. O primeiro holerite de cada uma define o valor-base.</p>
+              </>
+            ) : (
             <div className="duas">
               <label>Valor líquido (R$)<input inputMode="decimal" value={formReceita.valor} onChange={(e) => setFormReceita({ ...formReceita, valor: e.target.value })} /></label>
               {formReceita.tipo === 'regular'
                 ? <label>Dia<select value={formReceita.dia} onChange={(e) => setFormReceita({ ...formReceita, dia: e.target.value })}><option value="15">Dia 15</option><option value="31">Último dia</option>{Array.from({ length: 28 }, (_, i) => i + 1).filter((d) => d !== 15).map((d) => <option key={d} value={d}>Dia {d}</option>)}</select></label>
                 : <label>Data estimada<input type="date" value={formReceita.data} onChange={(e) => setFormReceita({ ...formReceita, data: e.target.value })} /></label>}
             </div>
+            )}
             <label>Cai na conta<select value={formReceita.conta_id} onChange={(e) => setFormReceita({ ...formReceita, conta_id: e.target.value })}><option value="">Escolha</option>{base.contas.map((c) => <option key={c.id} value={c.id}>{c.apelido}</option>)}</select></label>
             {formReceita.tipo === 'pontual' && (
               <label>Onde o dinheiro foi colocado<input value={formReceita.destino_deposito} onChange={(e) => setFormReceita({ ...formReceita, destino_deposito: e.target.value })} placeholder="Ex.: Caixinha reserva" /></label>
@@ -223,7 +266,7 @@ export default function Contas({ base, recarregarBase }: { base: Base; recarrega
                   {recebida ? <span className="ok sm">{r.tipo === 'regular' ? 'Recebida este mês' : 'Recebida'}</span>
                     : <button className="link" onClick={() => setRecebendo(r.id)}><strong>Recebi</strong></button>}
                   {r.tipo === 'regular' && <button className="link" onClick={() => setVerHolerites(verHolerites === r.id ? null : r.id)}>Holerites</button>}
-                  <button className="link" onClick={() => setFormReceita({ id: r.id, descricao: r.descricao, pessoa: r.pessoa, tipo: r.tipo, valor: String(r.valor).replace('.', ','), dia: String(r.dia ?? 15), data: r.data ?? hoje(), conta_id: r.conta_id ?? '', destino_deposito: r.destino_deposito ?? '' })}>Editar</button>
+                  <button className="link" onClick={() => setFormReceita({ id: r.id, descricao: r.descricao, pessoa: r.pessoa, tipo: r.tipo, valor: String(r.valor).replace('.', ','), dia: String(r.dia ?? 15), data: r.data ?? hoje(), conta_id: r.conta_id ?? '', destino_deposito: r.destino_deposito ?? '', pagamentos: [] })}>Editar</button>
                   {confirmaExcluir === r.id
                     ? <button className="link perigo-txt" onClick={() => excluirReceita(r.id)}>Confirmar exclusão</button>
                     : <button className="link" onClick={() => setConfirmaExcluir(r.id)}>Excluir</button>}
