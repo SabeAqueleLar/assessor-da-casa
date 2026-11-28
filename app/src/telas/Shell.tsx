@@ -4,6 +4,7 @@ import type { Base } from '../lib/dados'
 import { carregarBase, iaDisponivel } from '../lib/dados'
 import { marcarRelatorioVisto } from '../lib/notificacoes'
 import FormLancamento from './FormLancamento'
+import Central from './Central'
 import Lancamentos from './Lancamentos'
 import Mais from './Mais'
 import Orcamento from './Orcamento'
@@ -50,6 +51,7 @@ export default function Shell({ sessao, onBloquear }: { sessao: Session; onBloqu
           <h1>{nome ? `Olá, ${nome}` : 'Olá'}</h1>
         </div>
         <div className="acoes">
+          <Central onIr={(a) => { if ((['inicio', 'lancar', 'contas', 'orcamento', 'mais'] as const).includes(a as Aba)) setAba(a as Aba) }} />
           <button className="sec" onClick={onBloquear}>Bloquear</button>
         </div>
       </header>

@@ -112,7 +112,7 @@ Deno.serve(async (req) => {
         if (err.statusCode === 410) await db.from('push_inscricoes').delete().eq('id', s.id)
       }
     }
-    for (const uid of userIds) await db.from('avisos_enviados').insert({ tipo, user_id: uid, chave: chave ?? null })
+    for (const uid of userIds) await db.from('avisos_enviados').insert({ tipo, user_id: uid, chave: chave ?? null, titulo: msg.titulo, corpo: msg.corpo, url: msg.url ?? '/' })
     return ok
   }
 
@@ -120,7 +120,7 @@ Deno.serve(async (req) => {
   const todos = lista.map((m) => m.user_id)
 
   if (acao === 'teste') {
-    const n = await enviar([soUsuario!], { titulo: 'Assessor da Casa', corpo: 'Notificações funcionando neste celular. ✓', url: '/' }, 'teste')
+    const n = await enviar([soUsuario!], { titulo: '✓ Teste: notificações ativas neste celular', corpo: 'Você vai receber aqui os avisos de contas, lançamentos e o relatório da semana.', url: '/' }, 'teste')
     return json({ enviados: n, falhas })
   }
 
@@ -138,22 +138,30 @@ Deno.serve(async (req) => {
 
   if (acao === 'manha') {
     const partes: string[] = []
+    const titulos: string[] = []
     const vencs = await linhasVencimentos(false)
+    if (vencs.length) {
+      const { data: tv } = await db.from('vencimentos').select('valor').is('excluido_em', null).eq('status', 'aberta').lte('vencimento', hoje)
+      const soma = (tv ?? []).reduce((s, v) => s + Number(v.valor ?? 0), 0)
+      titulos.push(`${vencs.length} conta${vencs.length > 1 ? 's' : ''} para pagar${soma ? ` · ${brl(soma)}` : ''}`)
+    }
     if (vencs.length) partes.push(vencs.slice(0, 4).join('; ') + (vencs.length > 4 ? ` e mais ${vencs.length - 4}` : ''))
     const { data: reemb } = await db.from('lancamentos').select('valor,reembolso').is('excluido_em', null).in('reembolso', ['solicitar', 'aguardando'])
     const solicitar = (reemb ?? []).filter((r) => r.reembolso === 'solicitar')
     const aguardando = (reemb ?? []).filter((r) => r.reembolso === 'aguardando')
+    if (solicitar.length) titulos.push(`${solicitar.length} reembolso${solicitar.length > 1 ? 's' : ''} para solicitar`)
     if (solicitar.length) partes.push(`Solicitar reembolso: ${solicitar.length} gasto${solicitar.length > 1 ? 's' : ''} (${brl(solicitar.reduce((s, r) => s + Number(r.valor), 0))})`)
     if (aguardando.length) {
       const { data: ult } = await db.from('avisos_enviados').select('em').eq('tipo', 'reembolso_aguardando').order('em', { ascending: false }).limit(1)
       const ultimo = ult?.[0]?.em ? isoSP(new Date(Date.parse(ult[0].em) - 3 * 3600e3)) : null
       if (!ultimo || diasEntre(ultimo, hoje) >= 3) {
+        if (!titulos.length) titulos.push(`${aguardando.length} reembolso${aguardando.length > 1 ? 's' : ''} aguardando`)
         partes.push(`Aguardando reembolso: ${aguardando.length} (${brl(aguardando.reduce((s, r) => s + Number(r.valor), 0))})`)
         await db.from('avisos_enviados').insert({ tipo: 'reembolso_aguardando', chave: hoje })
       }
     }
     if (!partes.length) return json({ enviado: false, motivo: 'nada pendente' })
-    const n = await enviar(todos, { titulo: 'Contas e pendências de hoje', corpo: partes.join(' · '), url: '/?aba=contas', tag: 'manha' }, 'manha', hoje)
+    const n = await enviar(todos, { titulo: titulos.join(' · ') || 'Pendências de hoje', corpo: partes.join(' · '), url: vencs.length ? '/?aba=contas' : '/?aba=mais', tag: 'manha' }, 'manha', hoje)
     return json({ enviados: n })
   }
 
@@ -167,7 +175,7 @@ Deno.serve(async (req) => {
     const partes: string[] = []
     if (nada) partes.push('Hoje não teve nenhum lançamento. Teve gasto? Se não teve, marque "Dia sem gastos".')
     if (vencs.length) partes.push(`Atenção: ${vencs.join('; ')}.`)
-    if (partes.length) resultados.casal = await enviar(todos, { titulo: nada ? 'Teve gasto hoje?' : 'Conta vencendo hoje', corpo: partes.join(' '), url: nada ? '/?aba=lancar' : '/?aba=contas', tag: 'noite' }, 'noite', hoje)
+    if (partes.length) resultados.casal = await enviar(todos, { titulo: nada && vencs.length ? `Nenhum gasto lançado hoje · ${vencs.length} conta${vencs.length > 1 ? 's' : ''} vence${vencs.length > 1 ? 'm' : ''} hoje` : nada ? 'Nenhum gasto lançado hoje. Teve gasto?' : `${vencs.length} conta${vencs.length > 1 ? 's' : ''} vence${vencs.length > 1 ? 'm' : ''} hoje sem comprovante`, corpo: partes.join(' '), url: nada ? '/?aba=lancar' : '/?aba=contas', tag: 'noite' }, 'noite', hoje)
 
     // Aviso individual: 2 dias sem lançar nada.
     const doisDias = new Date(Date.parse(hoje + 'T00:00:00Z') + 3 * 3600e3 - 864e5).toISOString()
@@ -175,7 +183,7 @@ Deno.serve(async (req) => {
     const { data: dsg } = await db.from('dias_sem_gasto').select('user_id').gte('data', isoSP(new Date(agoraSP().getTime() - 864e5)))
     for (const m of lista) {
       const lancou = (recentes ?? []).some((r) => r.criado_por === m.user_id) || (dsg ?? []).some((r) => r.user_id === m.user_id)
-      if (!lancou) resultados[m.nome] = await enviar([m.user_id], { titulo: `${m.nome}, 2 dias sem lançar`, corpo: 'Que tal registrar os gastos de ontem e de hoje?', url: '/?aba=lancar', tag: 'individual' }, 'dois_dias', hoje)
+      if (!lancou) resultados[m.nome] = await enviar([m.user_id], { titulo: `${m.nome}, 2 dias sem lançar gastos`, corpo: 'Registre os gastos de ontem e de hoje para o orçamento ficar certo.', url: '/?aba=lancar', tag: 'individual' }, 'dois_dias', hoje)
     }
     return json(resultados)
   }
@@ -224,7 +232,7 @@ Deno.serve(async (req) => {
     const corpoMsg = renda > 0
       ? `${sinal} Gasto no mês: ${brl(total)}. Projeção: ${brl(totalProj)} de ${brl(renda)} (${Math.round((totalProj / renda) * 100)}%).${estourando.length ? ` Acima da meta: ${estourando.join(', ')}.` : ' Todos os grupos dentro da meta.'} Toque para ver.`
       : `Gasto no mês: ${brl(total)}. Cadastre a renda regular para ver metas e projeção. Toque para ver.`
-    const n = await enviar(pendentes, { titulo: `Relatório da semana · ${ddmm(referencia)}`, corpo: corpoMsg, url: '/?aba=orcamento', tag: 'relatorio' }, 'relatorio', referencia)
+    const n = await enviar(pendentes, { titulo: renda > 0 ? `${sinal} Semana ${ddmm(referencia)}: projeção de ${Math.round((totalProj / renda) * 100)}% da renda${estourando.length ? ` · ${estourando.length} grupo${estourando.length > 1 ? 's' : ''} acima` : ''}` : `Relatório da semana ${ddmm(referencia)}: gasto ${brl(total)}`, corpo: corpoMsg, url: '/?aba=orcamento', tag: 'relatorio' }, 'relatorio', referencia)
     return json({ enviados: n, pendentes: pendentes.length })
   }
 
