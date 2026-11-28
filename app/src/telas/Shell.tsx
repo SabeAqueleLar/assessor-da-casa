@@ -6,6 +6,7 @@ import FormLancamento from './FormLancamento'
 import Lancamentos from './Lancamentos'
 import Mais from './Mais'
 import Orcamento from './Orcamento'
+import Contas from './Contas'
 
 type Aba = 'inicio' | 'lancar' | 'contas' | 'orcamento' | 'mais'
 
@@ -55,7 +56,7 @@ export default function Shell({ sessao, onBloquear }: { sessao: Session; onBloqu
                 <FormLancamento base={base} iaAtiva={iaAtiva} onSalvo={recarregarBase} />
               </section>
             )}
-            {aba === 'contas' && <section className="cartao"><h2>Contas</h2><p className="mut">Em construção: contas bancárias, cartões, faturas e vencimentos (etapas 9 a 11).</p></section>}
+            {aba === 'contas' && <Contas base={base} recarregarBase={recarregarBase} />}
             {aba === 'orcamento' && <Orcamento base={base} recarregarBase={recarregarBase} />}
             {aba === 'mais' && <Mais base={base} recarregarBase={recarregarBase} iaAtiva={iaAtiva} />}
           </>

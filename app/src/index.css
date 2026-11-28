@@ -111,3 +111,9 @@ button:focus-visible, input:focus-visible { outline: 3px solid var(--teal); outl
 .cat-cab { display: flex; justify-content: space-between; gap: 8px; font-size: 14px; margin-bottom: 4px; align-items: center; }
 .cats .barra { height: 9px; }
 .lim { width: 8em; min-height: 40px; border: 1.5px solid var(--line); border-radius: 8px; padding: 0 8px; font: inherit; font-size: 16px; background: var(--bg); color: var(--ink); }
+.bloco { padding: 12px; border-radius: 12px; background: var(--fill); margin: 8px 0; }
+.itens li.coluna { display: grid; gap: 2px; }
+.linha-item { display: flex; align-items: center; gap: 10px; }
+.acoes-item { gap: 2px 12px; }
+.acoes-item .link { padding: 4px 0; min-height: 36px; font-size: 14px; }
+.perigo-txt { color: var(--cla) !important; font-weight: 600; }

@@ -3,7 +3,7 @@ import { supabase, brl } from '../lib/supabase'
 import type { Base } from '../lib/dados'
 import { fmtData, fmtDataHora } from '../lib/dados'
 
-type ItemLixeira = { tabela: 'lancamentos' | 'regras'; id: string; tipo: string; titulo: string; sub: string; excluido_em: string }
+type ItemLixeira = { tabela: 'lancamentos' | 'regras' | 'contas_bancarias' | 'receitas_previstas'; id: string; tipo: string; titulo: string; sub: string; excluido_em: string }
 
 export default function Mais({ base, recarregarBase, iaAtiva }: { base: Base; recarregarBase: () => void; iaAtiva: boolean }) {
   const [secao, setSecao] = useState<'menu' | 'lixeira' | 'regras'>('menu')
@@ -12,14 +12,18 @@ export default function Mais({ base, recarregarBase, iaAtiva }: { base: Base; re
 
   const carregarLixeira = useCallback(async () => {
     const limite = new Date(Date.now() - 30 * 864e5).toISOString()
-    const [l, r] = await Promise.all([
+    const [l, r, cb, rp] = await Promise.all([
       supabase.from('lancamentos').select('id,descricao,valor,data,excluido_em').not('excluido_em', 'is', null).gte('excluido_em', limite),
       supabase.from('regras').select('id,padrao,categoria_id,excluido_em').not('excluido_em', 'is', null).gte('excluido_em', limite),
+      supabase.from('contas_bancarias').select('id,apelido,banco,excluido_em').not('excluido_em', 'is', null).gte('excluido_em', limite),
+      supabase.from('receitas_previstas').select('id,descricao,pessoa,valor,excluido_em').not('excluido_em', 'is', null).gte('excluido_em', limite),
     ])
     const nomeCat = (id: string) => base.categorias.find((c) => c.id === id)?.nome ?? ''
     const itens: ItemLixeira[] = [
       ...(l.data ?? []).map((x) => ({ tabela: 'lancamentos' as const, id: x.id, tipo: 'Lançamento', titulo: x.descricao, sub: `${fmtData(x.data)} · ${brl(x.valor)}`, excluido_em: x.excluido_em! })),
       ...(r.data ?? []).map((x) => ({ tabela: 'regras' as const, id: x.id, tipo: 'Regra', titulo: x.padrao, sub: `→ ${nomeCat(x.categoria_id)}`, excluido_em: x.excluido_em! })),
+      ...(cb.data ?? []).map((x) => ({ tabela: 'contas_bancarias' as const, id: x.id, tipo: 'Conta', titulo: x.apelido, sub: x.banco, excluido_em: x.excluido_em! })),
+      ...(rp.data ?? []).map((x) => ({ tabela: 'receitas_previstas' as const, id: x.id, tipo: 'Receita prevista', titulo: `${x.descricao} · ${x.pessoa}`, sub: brl(x.valor), excluido_em: x.excluido_em! })),
     ].sort((a, b) => b.excluido_em.localeCompare(a.excluido_em))
     setLixeira(itens)
   }, [base.categorias])
@@ -28,7 +32,7 @@ export default function Mais({ base, recarregarBase, iaAtiva }: { base: Base; re
 
   async function restaurar(item: ItemLixeira) {
     await supabase.from(item.tabela).update({ excluido_em: null }).eq('id', item.id)
-    if (item.tabela === 'regras') recarregarBase()
+    if (item.tabela !== 'lancamentos') recarregarBase()
     carregarLixeira()
   }
 
