@@ -3,6 +3,7 @@ import { supabase, brl } from '../lib/supabase'
 import type { Base, Conta } from '../lib/dados'
 import { fmtData, hoje, numero } from '../lib/dados'
 import Cartoes from './Cartoes'
+import Vencimentos from './Vencimentos'
 
 type Receita = {
   id: string; descricao: string; pessoa: string; tipo: 'regular' | 'pontual'; valor: number
@@ -121,6 +122,8 @@ export default function Contas({ base, recarregarBase }: { base: Base; recarrega
 
   return (
     <section className="pilha">
+      <Vencimentos base={base} />
+
       <div className="cartao">
         <div className="cab"><h2>Contas bancárias</h2>
           {!formConta && <button className="sec" onClick={() => setFormConta({ ...vazioConta })}>+ Conta</button>}
@@ -236,7 +239,6 @@ export default function Contas({ base, recarregarBase }: { base: Base; recarrega
         </ul>
       </div>
 
-      <div className="cartao"><p className="mut sm">Em construção: contas fixas com comprovante (etapa 11).</p></div>
     </section>
   )
 }

@@ -131,3 +131,7 @@ button:focus-visible, input:focus-visible { outline: 3px solid var(--teal); outl
 .faturas li { display: flex; justify-content: space-between; gap: 8px; padding: 8px 10px; border-radius: 10px; background: var(--fill); font-size: 14px; cursor: pointer; }
 .barra.fina { height: 6px; margin: 4px 0; }
 .barra.fina .real { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 3px; background: var(--teal); }
+.selo { display: inline-grid; place-items: center; min-width: 22px; height: 22px; padding: 0 6px; margin-left: 8px; border-radius: 11px; background: var(--cla); color: #fff; font-size: 13px; vertical-align: middle; }
+.check { display: flex; gap: 8px; align-items: center; margin-top: 8px; min-height: 36px; }
+.sub { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 6px; display: grid; gap: 8px; justify-items: start; }
+.sub .itens { width: 100%; }

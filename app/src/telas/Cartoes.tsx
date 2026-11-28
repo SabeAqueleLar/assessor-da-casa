@@ -15,6 +15,7 @@ export default function Cartoes({ base, recarregarBase }: { base: Base; recarreg
   const [movs, setMovs] = useState<Mov[]>([])
   const [faturas, setFaturas] = useState<FaturaReg[]>([])
   const [receitas, setReceitas] = useState<ReceitaPrev[]>([])
+  const [vencAbertos, setVencAbertos] = useState<{ valor: number | null; vencimento: string; forma: string | null }[]>([])
   const [form, setForm] = useState<Form | null>(null)
   const [maisCampos, setMaisCampos] = useState(false)
   const [aberta, setAberta] = useState<{ cartao: Cartao; competencia: string } | null>(null)
@@ -25,11 +26,14 @@ export default function Cartoes({ base, recarregarBase }: { base: Base; recarreg
   const carregar = useCallback(async () => {
     const d = new Date(); d.setMonth(d.getMonth() - 5)
     const desde = base.contas.reduce((m, c) => (c.data_saldo < m ? c.data_saldo : m), d.toISOString().slice(0, 10))
-    const [l, f, r] = await Promise.all([
+    const [l, f, r, v] = await Promise.all([
       supabase.from('lancamentos').select('id,tipo,valor,data,descricao,categoria_id,conta_id,conta_destino_id,cartao_id,receita_prevista_id,parcela_num,parcela_total').is('excluido_em', null).gte('data', desde),
       supabase.from('faturas').select('id,cartao_id,competencia,status,pago_em,comprovante_path').is('excluido_em', null),
       supabase.from('receitas_previstas').select('*').is('excluido_em', null),
+      supabase.from('vencimentos').select('valor,vencimento,contas_fixas(forma)').is('excluido_em', null).eq('status', 'aberta'),
     ])
+    setVencAbertos(((v.data ?? []) as unknown as { valor: number | null; vencimento: string; contas_fixas: { forma: string | null } | null }[])
+      .map((x) => ({ valor: x.valor, vencimento: x.vencimento, forma: x.contas_fixas?.forma ?? null })))
     setMovs((l.data ?? []) as Mov[]); setFaturas((f.data ?? []) as FaturaReg[]); setReceitas((r.data ?? []) as ReceitaPrev[])
   }, [base.contas])
   useEffect(() => { carregar() }, [carregar])
@@ -86,7 +90,9 @@ export default function Cartoes({ base, recarregarBase }: { base: Base; recarreg
       }
     }
     const esta = total(c.id, comp)
-    return { saldo, receitas: rec.total, outras, esta, resultado: saldo + rec.total - outras - esta, vencimento }
+    // Contas fixas e avulsas em aberto que vencem até a fatura (as pagas no cartão já entram na fatura).
+    const fixas = vencAbertos.filter((x) => x.forma !== 'cartao' && x.vencimento >= hj && x.vencimento <= vencimento).reduce((s, x) => s + Number(x.valor ?? 0), 0)
+    return { saldo, receitas: rec.total, outras, fixas, esta, resultado: saldo + rec.total - outras - fixas - esta, vencimento }
   }
 
   function usado(c: Cartao) {
@@ -183,7 +189,7 @@ export default function Cartoes({ base, recarregarBase }: { base: Base; recarreg
             )}
           </div>
           {r?.status !== 'paga' && f.vencimento >= hj && (
-            <p className="mut sm">Saldo disponível {brl(pv.saldo)} + receitas até {fmtData(pv.vencimento)} {brl(pv.receitas)} − outras faturas que vencem antes {brl(pv.outras)} − esta fatura {brl(pv.esta)}. Contas fixas entram nesta conta na etapa 11.</p>
+            <p className="mut sm">Saldo disponível {brl(pv.saldo)} + receitas até {fmtData(pv.vencimento)} {brl(pv.receitas)} − outras faturas que vencem antes {brl(pv.outras)} − contas em aberto até lá {brl(pv.fixas)} − esta fatura {brl(pv.esta)}.</p>
           )}
           {juros > 0 && r?.status !== 'paga' && tot > 0 && (
             <p className="sm">Se a fatura inteira ficar para o mês seguinte no rotativo, os juros seriam cerca de <strong>{brl((tot * juros) / 100)}</strong> ({String(juros).replace('.', ',')}% a.m., sem IOF). Valor aproximado.</p>

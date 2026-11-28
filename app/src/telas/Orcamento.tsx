@@ -7,7 +7,7 @@ type Versao = 'principal' | 'alternativa' | 'personalizada'
 
 const MESES = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro']
 
-type Gasto = { categoria_id: string | null; valor: number; data: string }
+type Gasto = { categoria_id: string | null; valor: number; data: string; vencimento_id?: string | null }
 type Receita = { id: string; descricao: string; pessoa: string; valor: number; dia: number | null }
 
 // Semáforo da especificação: verde até 90% da meta, amarelo até 100%, vermelho acima.
@@ -54,6 +54,7 @@ export default function Orcamento({ base, recarregarBase }: { base: Base; recarr
   const [mes, setMes] = useState(() => new Date().toISOString().slice(0, 7))
   const [gastos, setGastos] = useState<Gasto[]>([])
   const [anteriores, setAnteriores] = useState<Gasto[]>([])
+  const [abertos, setAbertos] = useState<{ categoria_id: string | null; valor: number | null }[]>([])
   const [receitas, setReceitas] = useState<Receita[]>([])
   const [versao, setVersao] = useState<Versao>('principal')
   const [editPct, setEditPct] = useState<Record<string, string> | null>(null)
@@ -68,14 +69,16 @@ export default function Orcamento({ base, recarregarBase }: { base: Base; recarr
     const fim = new Date(y, m, 0).getDate()
     const ini3 = new Date(y, m - 4, 1)
     const iniAnt = `${ini3.getFullYear()}-${String(ini3.getMonth() + 1).padStart(2, '0')}-01`
-    const [g, r, c, a] = await Promise.all([
-      supabase.from('lancamentos').select('categoria_id,valor,data').is('excluido_em', null).eq('tipo', 'despesa')
+    const [g, r, c, a, v] = await Promise.all([
+      supabase.from('lancamentos').select('categoria_id,valor,data,vencimento_id').is('excluido_em', null).eq('tipo', 'despesa')
         .or('reembolso.is.null,reembolso.neq.reembolsado').gte('data', `${mes}-01`).lte('data', `${mes}-${fim}`),
       supabase.from('receitas_previstas').select('id,descricao,pessoa,valor,dia').is('excluido_em', null).eq('tipo', 'regular').eq('ativo', true),
       supabase.from('config').select('valor').eq('chave', 'orcamento_versao').maybeSingle(),
       supabase.from('lancamentos').select('categoria_id,valor,data').is('excluido_em', null).eq('tipo', 'despesa')
         .or('reembolso.is.null,reembolso.neq.reembolsado').gte('data', iniAnt).lt('data', `${mes}-01`),
+      supabase.from('vencimentos').select('categoria_id,valor').is('excluido_em', null).eq('status', 'aberta').gte('vencimento', `${mes}-01`).lte('vencimento', `${mes}-${fim}`),
     ])
+    setAbertos((v.data ?? []) as { categoria_id: string | null; valor: number | null }[])
     setGastos((g.data ?? []) as Gasto[])
     setAnteriores((a.data ?? []) as Gasto[])
     setReceitas((r.data ?? []) as Receita[])
@@ -124,16 +127,28 @@ export default function Orcamento({ base, recarregarBase }: { base: Base; recarr
     return { atual, anterior, media }
   }
 
+  // Projeção: gastos variáveis seguem o ritmo do mês; contas fixas entram pelo valor (pagas pelo real, em aberto pelo previsto).
+  const projCat = useMemo(() => {
+    const variavel: Record<string, number> = {}, fixo: Record<string, number> = {}
+    for (const g of gastos) {
+      const k = g.categoria_id ?? 'sem'
+      if (g.vencimento_id) fixo[k] = (fixo[k] ?? 0) + Number(g.valor)
+      else variavel[k] = (variavel[k] ?? 0) + Number(g.valor)
+    }
+    for (const a of abertos) { const k = a.categoria_id ?? 'sem'; fixo[k] = (fixo[k] ?? 0) + Number(a.valor ?? 0) }
+    return (k: string) => projetar(variavel[k] ?? 0) + (fixo[k] ?? 0)
+  }, [gastos, abertos, mesAtual, diasCorridos, diasMes]) // eslint-disable-line react-hooks/exhaustive-deps
+
   const grupos = base.grupos.map((g) => {
     const cats = base.categorias.filter((c) => c.grupo_id === g.id && c.tipo === 'despesa')
     const gasto = cats.reduce((s, c) => s + (porCategoria[c.id] ?? 0), 0)
     const pct = Number(versao === 'principal' ? g.pct_principal : versao === 'alternativa' ? g.pct_alternativa : (g.pct_personalizada ?? g.pct_principal))
     const meta = (renda * pct) / 100
-    return { ...g, pct, meta, gasto, projecao: projetar(gasto), cats }
+    return { ...g, pct, meta, gasto, projecao: cats.reduce((s, c) => s + projCat(c.id), 0), cats }
   })
   const semGrupo = porCategoria['sem'] ?? 0
   const totalGasto = gastos.reduce((s, g) => s + Number(g.valor), 0)
-  const totalProj = projetar(totalGasto)
+  const totalProj = [...new Set([...gastos.map((g) => g.categoria_id ?? 'sem'), ...abertos.map((a) => a.categoria_id ?? 'sem')])].reduce((s, k) => s + projCat(k), 0)
 
   async function trocarVersao(v: Versao) {
     setVersao(v)
@@ -296,7 +311,7 @@ export default function Orcamento({ base, recarregarBase }: { base: Base; recarr
                   {g.cats.map((c) => {
                     const gc = porCategoria[c.id] ?? 0
                     const lim = Number(c.limite ?? 0)
-                    const cmp = comparativo([c.id], projetar(gc))
+                    const cmp = comparativo([c.id], projCat(c.id))
                     if (!editando && !gc && !lim && !cmp.anterior && !cmp.media) return null
                     return (
                       <li key={c.id}>
@@ -306,7 +321,7 @@ export default function Orcamento({ base, recarregarBase }: { base: Base; recarr
                             ? <input className="lim" inputMode="decimal" aria-label={`Meta de ${c.nome}`} placeholder="sem meta" defaultValue={c.limite != null ? String(c.limite).replace('.', ',') : ''} onChange={(e) => setLimites({ ...limites, [c.id]: e.target.value })} />
                             : <span>{brl(gc)}{lim ? <span className="mut sm"> de {brl(lim)}</span> : ''}</span>}
                         </div>
-                        {!editando && <Barra gasto={gc} meta={lim} projecao={projetar(gc)} ritmo={mesAtual ? ritmo : 1} />}
+                        {!editando && <Barra gasto={gc} meta={lim} projecao={projCat(c.id)} ritmo={mesAtual ? ritmo : 1} />}
                         {!editando && <Comparativo {...cmp} mesAtual={mesAtual} nomeMesAnt={nomeMesAnt} nMeses={mesesComDados.length} />}
                       </li>
                     )
@@ -318,7 +333,7 @@ export default function Orcamento({ base, recarregarBase }: { base: Base; recarr
         </ul>
         {semGrupo > 0 && <p className="mut sm">Sem categoria: {brl(semGrupo)}</p>}
         <p className="mut sm">As comparações usam a projeção do mês em curso contra o total do mês anterior e a média dos até 3 meses anteriores com lançamentos.</p>
-        <p className="mut sm">A projeção ainda trata todos os gastos como variáveis. Quando as contas fixas entrarem (etapa 11), elas passam a contar pelo valor agendado.</p>
+        <p className="mut sm">Na projeção, as contas fixas entram pelo valor (pagas pelo valor real, em aberto pelo previsto); só os demais gastos seguem o ritmo do mês.</p>
       </div>
     </section>
   )
