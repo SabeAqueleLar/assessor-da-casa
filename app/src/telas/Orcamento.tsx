@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { supabase, brl } from '../lib/supabase'
 import type { Base } from '../lib/dados'
 import { numero, provisaoMensal } from '../lib/dados'
+import GruposCategorias from './GruposCategorias'
 
 type Versao = 'principal' | 'alternativa' | 'personalizada'
 
@@ -66,6 +67,7 @@ export default function Orcamento({ base, recarregarBase }: { base: Base; recarr
   const [limites, setLimites] = useState<Record<string, string>>({})
   const [novaRenda, setNovaRenda] = useState({ descricao: 'Salário', pessoa: 'Lucas', valor: '', dia: '15' })
   const [erro, setErro] = useState('')
+  const [organizar, setOrganizar] = useState(false)
   const [ajustes, setAjustes] = useState<Record<string, number>>({})
   const [reajuste, setReajuste] = useState<null | { fontes: Record<string, boolean> }>(null)
 
@@ -394,10 +396,16 @@ export default function Orcamento({ base, recarregarBase }: { base: Base; recarr
         </div>
       )}
 
+      {organizar && (
+        <GruposCategorias base={base} recarregarBase={recarregarBase} onFechar={() => setOrganizar(false)}
+          onAjustarPct={() => { setOrganizar(false); trocarVersao('personalizada'); abrirEdicaoPct(); window.scrollTo({ top: 0, behavior: 'smooth' }) }} />
+      )}
+
       <div className="cartao">
         <div className="cab"><h2>Por grupo</h2>
           {editando ? <button className="pri" onClick={salvarLimites}>Salvar metas</button> : <button className="sec" onClick={() => setEditando(true)}>Metas por categoria</button>}
         </div>
+        {!organizar && <button className="link" onClick={() => setOrganizar(true)}>+ Grupos e despesas: criar, renomear, mover</button>}
         <ul className="grupos">
           {grupos.map((g) => (
             <li key={g.id}>
