@@ -123,12 +123,32 @@ export async function linkAnexo(caminho: string) {
 }
 
 // Chama a função de IA no servidor. Sem chave configurada, devolve null (o app segue no modo manual).
-export async function iaInterpretar(texto: string, base: Base): Promise<null | {
+export type SugestaoIa = {
   tipo: 'despesa' | 'receita' | 'transferencia'; descricao: string; estabelecimento: string | null; valor: number | null;
   data: string | null; categoria: string | null; origem: string | null; duvida: boolean
-}> {
+}
+
+// Prepara um anexo para a IA: imagens são reduzidas (máx. 1600 px, JPEG) para gastar menos; PDF vai como está.
+export async function anexoParaIa(arquivo: File): Promise<{ tipo: string; base64: string } | null> {
+  const paraB64 = (b: Blob) => new Promise<string>((ok, falha) => {
+    const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] ?? ''); r.onerror = falha; r.readAsDataURL(b)
+  })
+  if (arquivo.type === 'application/pdf') return arquivo.size < 4_000_000 ? { tipo: 'application/pdf', base64: await paraB64(arquivo) } : null
+  if (!arquivo.type.startsWith('image/')) return null
+  try {
+    const img = await createImageBitmap(arquivo)
+    const esc = Math.min(1, 1600 / Math.max(img.width, img.height))
+    const c = document.createElement('canvas'); c.width = Math.round(img.width * esc); c.height = Math.round(img.height * esc)
+    c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height)
+    const blob = await new Promise<Blob | null>((ok) => c.toBlob(ok, 'image/jpeg', 0.85))
+    return blob ? { tipo: 'image/jpeg', base64: await paraB64(blob) } : null
+  } catch { return null }
+}
+
+export async function iaInterpretar(texto: string, base: Base, arquivo?: File | null): Promise<null | SugestaoIa> {
+  const anexo = arquivo ? await anexoParaIa(arquivo) : null
   const { data, error } = await supabase.functions.invoke('ia', {
-    body: { acao: 'interpretar', texto, hoje: hoje(), categorias: base.categorias.filter((c) => c.tipo === 'despesa').map((c) => c.nome) },
+    body: { acao: 'interpretar', texto, arquivo: anexo, hoje: hoje(), categorias: base.categorias.filter((c) => c.tipo === 'despesa').map((c) => c.nome) },
   })
   if (error || !data || data.erro) return null
   return data.resultado

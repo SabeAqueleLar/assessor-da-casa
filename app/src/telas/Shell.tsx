@@ -3,7 +3,7 @@ import type { Session } from '@supabase/supabase-js'
 import type { Base } from '../lib/dados'
 import { carregarBase, iaDisponivel } from '../lib/dados'
 import { marcarRelatorioVisto } from '../lib/notificacoes'
-import FormLancamento from './FormLancamento'
+import Captura from './Captura'
 import Central from './Central'
 import Lancamentos from './Lancamentos'
 import Mais from './Mais'
@@ -12,11 +12,12 @@ import Contas from './Contas'
 
 type Aba = 'inicio' | 'lancar' | 'contas' | 'orcamento' | 'mais'
 
+// 1ª tela: Assessor (print, comprovante, mensagem ou áudio). 2ª: Painel (orçamento em barras).
 const ABAS: { id: Aba; nome: string }[] = [
-  { id: 'inicio', nome: 'Início' },
-  { id: 'lancar', nome: 'Lançar' },
+  { id: 'lancar', nome: 'Assessor' },
+  { id: 'orcamento', nome: 'Painel' },
+  { id: 'inicio', nome: 'Lançamentos' },
   { id: 'contas', nome: 'Contas' },
-  { id: 'orcamento', nome: 'Orçamento' },
   { id: 'mais', nome: 'Mais' },
 ]
 
@@ -61,12 +62,7 @@ export default function Shell({ sessao, onBloquear }: { sessao: Session; onBloqu
         {!base ? <p className="mut">Carregando…</p> : (
           <>
             {aba === 'inicio' && <Lancamentos base={base} iaAtiva={iaAtiva} recarregarBase={recarregarBase} />}
-            {aba === 'lancar' && (
-              <section className="cartao">
-                <h2>Novo lançamento</h2>
-                <FormLancamento base={base} iaAtiva={iaAtiva} onSalvo={recarregarBase} />
-              </section>
-            )}
+            {aba === 'lancar' && <Captura base={base} iaAtiva={iaAtiva} onSalvo={recarregarBase} />}
             {aba === 'contas' && <Contas base={base} recarregarBase={recarregarBase} />}
             {aba === 'orcamento' && <Orcamento base={base} recarregarBase={recarregarBase} />}
             {aba === 'mais' && <Mais base={base} recarregarBase={recarregarBase} iaAtiva={iaAtiva} />}

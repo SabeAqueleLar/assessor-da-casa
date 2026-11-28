@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { supabase, brl } from '../lib/supabase'
-import type { Base, Lancamento } from '../lib/dados'
+import type { Base, Lancamento, SugestaoIa } from '../lib/dados'
 import { acharRegra, enviarAnexo, hoje, iaInterpretar, normalizar, numero, somarMeses, ORIGENS, fmtData } from '../lib/dados'
 
 type Props = {
@@ -9,15 +9,19 @@ type Props = {
   existente?: Lancamento
   onSalvo: () => void
   onCancelar?: () => void
+  // Vindo da tela do Assessor: sugestão da IA e/ou anexo já escolhido.
+  sugestao?: SugestaoIa | null
+  arquivoInicial?: File | null
+  descricaoInicial?: string
 }
 
 type Fonte = 'manual' | 'regra' | 'ia'
 
-export default function FormLancamento({ base, iaAtiva, existente, onSalvo, onCancelar }: Props) {
+export default function FormLancamento({ base, iaAtiva, existente, onSalvo, onCancelar, sugestao, arquivoInicial, descricaoInicial }: Props) {
   const [texto, setTexto] = useState('')
   const [tipo, setTipo] = useState<Lancamento['tipo']>(existente?.tipo ?? 'despesa')
   const [valor, setValor] = useState(existente ? String(existente.valor).replace('.', ',') : '')
-  const [descricao, setDescricao] = useState(existente?.descricao ?? '')
+  const [descricao, setDescricao] = useState(existente?.descricao ?? descricaoInicial ?? '')
   const [estab, setEstab] = useState(existente?.estabelecimento ?? '')
   const [data, setData] = useState(existente?.data ?? hoje())
   const [origem, setOrigem] = useState(existente?.origem ?? 'pix')
@@ -30,7 +34,7 @@ export default function FormLancamento({ base, iaAtiva, existente, onSalvo, onCa
   const [duvidaIa, setDuvidaIa] = useState(false)
   const [reembolso, setReembolso] = useState<Lancamento['reembolso']>(existente?.reembolso ?? null)
   const [sazonalId, setSazonalId] = useState<string>((existente as unknown as { sazonal_id?: string } | undefined)?.sazonal_id ?? '')
-  const [arquivo, setArquivo] = useState<File | null>(null)
+  const [arquivo, setArquivo] = useState<File | null>(arquivoInicial ?? null)
   const [erro, setErro] = useState('')
   const [aviso, setAviso] = useState('')
   const [duplicado, setDuplicado] = useState<string | null>(null)
@@ -58,6 +62,13 @@ export default function FormLancamento({ base, iaAtiva, existente, onSalvo, onCa
     const r = await iaInterpretar(texto, base)
     setLendo(false)
     if (!r) { setErro('A IA não respondeu. Preencha abaixo.'); return }
+    aplicar(r)
+  }
+
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { if (sugestao) aplicar(sugestao) }, [])
+
+  function aplicar(r: SugestaoIa) {
     setTipo(r.tipo)
     if (r.valor != null) setValor(String(r.valor).replace('.', ','))
     setDescricao(r.descricao || '')
@@ -186,7 +197,7 @@ export default function FormLancamento({ base, iaAtiva, existente, onSalvo, onCa
 
   return (
     <form className="form" onSubmit={(e) => { e.preventDefault(); salvar() }}>
-      {!existente && iaAtiva && (
+      {!existente && iaAtiva && !sugestao && !arquivoInicial && descricaoInicial === undefined && (
         <div className="ia">
           <label>Descreva com suas palavras
             <textarea rows={2} value={texto} onChange={(e) => setTexto(e.target.value)} placeholder="Ex.: 87,40 no Assaí no débito" />
@@ -268,6 +279,7 @@ export default function FormLancamento({ base, iaAtiva, existente, onSalvo, onCa
       <label>Comprovante ou foto (opcional)
         <input type="file" accept="image/*,application/pdf" capture="environment" onChange={(e) => setArquivo(e.target.files?.[0] ?? null)} />
       </label>
+      {arquivo && arquivoInicial === arquivo && <p className="dica">Anexo: {arquivo.name}</p>}
       {existente?.anexo_path && !arquivo && <p className="dica">Já tem anexo. Escolha outro arquivo só se quiser trocar.</p>}
 
       {duplicado && (

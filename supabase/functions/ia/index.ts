@@ -48,27 +48,36 @@ Deno.serve(async (req) => {
     if (!dentroDoLimite) return json({ erro: 'limite_atingido', gasto_usd: gasto, limite_usd: limite })
 
     if (corpo.acao === 'interpretar') {
-      const texto = String(corpo.texto ?? '').slice(0, 500)
+      const texto = String(corpo.texto ?? '').slice(0, 1500)
+      // Anexo opcional: print, foto de comprovante ou PDF (até ~4 MB em base64).
+      const arq = corpo.arquivo as { tipo?: string; base64?: string } | undefined
+      const tiposImg = ['image/jpeg', 'image/png', 'image/webp', 'image/gif']
+      let bloco: Record<string, unknown> | null = null
+      if (arq?.base64 && arq.base64.length < 5_500_000) {
+        if (arq.tipo === 'application/pdf') bloco = { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: arq.base64 } }
+        else if (tiposImg.includes(String(arq.tipo))) bloco = { type: 'image', source: { type: 'base64', media_type: arq.tipo, data: arq.base64 } }
+      }
+      if (!texto.trim() && !bloco) return json({ erro: 'vazio' }, 400)
       const categorias: string[] = Array.isArray(corpo.categorias) ? corpo.categorias.slice(0, 80).map(String) : []
       const hoje = String(corpo.hoje ?? new Date().toISOString().slice(0, 10))
       const prompt = `Você organiza o orçamento de uma família brasileira. Hoje é ${hoje}.
-Transforme a frase em UM lançamento financeiro e responda só com JSON, sem texto fora dele:
+Transforme a mensagem${bloco ? ' e o comprovante/print anexo' : ''} em UM lançamento financeiro e responda só com JSON, sem texto fora dele:
 {"tipo":"despesa|receita|transferencia","descricao":"curta","estabelecimento":"nome do lugar ou favorecido ou null","valor":number|null,"data":"AAAA-MM-DD","categoria":"uma das categorias ou null","origem":"pix|debito|cartao|dinheiro|boleto|outro|null","duvida":true|false}
 Categorias permitidas: ${categorias.join('; ')}.
-Regras: datas relativas ("ontem", "dia 10") a partir de hoje; sem data, hoje. Valor em reais com ponto decimal. "duvida" = true se a categoria for incerta (ex.: loja que vende de tudo).
-Frase: """${texto}"""`
+Regras: no comprovante, use o valor total pago, a data da transação e o nome do recebedor como estabelecimento; a mensagem do usuário prevalece se contradizer o anexo. Datas relativas ("ontem", "dia 10") a partir de hoje; sem data, hoje. Valor em reais com ponto decimal. "duvida" = true se a categoria for incerta (ex.: loja que vende de tudo).
+Mensagem: """${texto || '(sem texto, só o anexo)'}"""`
       const modelo = 'claude-haiku-5-5'
       const r = await fetch('https://api.anthropic.com/v1/messages', {
         method: 'POST',
         headers: { 'x-api-key': chave, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-        body: JSON.stringify({ model: modelo, max_tokens: 400, messages: [{ role: 'user', content: prompt }] }),
+        body: JSON.stringify({ model: modelo, max_tokens: 400, messages: [{ role: 'user', content: bloco ? [bloco, { type: 'text', text: prompt }] : prompt }] }),
       })
       if (!r.ok) return json({ erro: 'falha_ia', status: r.status })
       const resp = await r.json()
       const tin = resp.usage?.input_tokens ?? 0, tout = resp.usage?.output_tokens ?? 0
       const p = PRECOS[modelo]
       await servico.from('ia_uso').insert({
-        user_id: auth.user?.id ?? null, modelo, finalidade: 'interpretar',
+        user_id: auth.user?.id ?? null, modelo, finalidade: bloco ? 'interpretar_anexo' : 'interpretar',
         tokens_entrada: tin, tokens_saida: tout, custo_usd: (tin * p.in + tout * p.out) / 1e6,
       })
       const textoResp: string = resp.content?.map((c: { text?: string }) => c.text ?? '').join('') ?? ''

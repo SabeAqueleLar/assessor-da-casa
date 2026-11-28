@@ -45,7 +45,7 @@ button:focus-visible, input:focus-visible { outline: 3px solid var(--teal); outl
 .topo .acoes { display: flex; gap: 8px; }
 .conteudo { padding: 16px; max-width: 720px; width: 100%; margin: 0 auto; }
 .abas { position: sticky; bottom: 0; display: grid; grid-template-columns: repeat(5, 1fr); background: var(--card); border-top: 1.5px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
-.abas button { min-height: 58px; border: 0; background: none; font-size: 13px; font-weight: 600; color: var(--mut); }
+.abas button { min-height: 58px; border: 0; background: none; font-size: 12px; padding: 0 2px; font-weight: 600; color: var(--mut); }
 .abas button.ativa { color: var(--teal); box-shadow: inset 0 3px 0 var(--teal); }
 .sm { font-size: 13px; }
 .pilha { display: grid; gap: 14px; }
@@ -155,3 +155,17 @@ button:focus-visible, input:focus-visible { outline: 3px solid var(--teal); outl
 .holerites { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 6px; }
 .holerites li { display: grid; gap: 2px; padding: 8px 10px; border-radius: 10px; background: var(--fill); }
 .holerites .link { justify-self: start; padding: 2px 0; min-height: 32px; font-size: 14px; }
+.captura { display: grid; gap: 12px; }
+.captura h2 { margin: 0; }
+.captura p { margin: 0; }
+.anexar { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.anexo-btn { display: grid; justify-items: center; gap: 4px; min-height: 84px; border: 1.5px solid var(--line); border-radius: 14px; background: var(--fill); font-weight: 600; font-size: 14px; padding: 10px 4px; }
+.anexo-btn span { font-size: 26px; line-height: 1; }
+.anexo-btn:disabled { opacity: .45; }
+.anexo-btn.gravando { border-color: var(--cla); color: var(--cla); background: transparent; }
+.anexado { display: flex; align-items: center; gap: 10px; border: 1.5px solid var(--line); border-radius: 12px; padding: 8px; }
+.anexado img { width: 56px; height: 56px; object-fit: cover; border-radius: 8px; flex: none; }
+.anexado .pdf { width: 56px; height: 56px; display: grid; place-items: center; border-radius: 8px; background: var(--fill); font-weight: 800; color: var(--cla); flex: none; }
+.anexado .sm { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msg textarea { width: 100%; min-height: 96px; border: 1.5px solid var(--line); border-radius: 12px; padding: 12px; font: inherit; font-size: 16px; background: var(--bg); color: var(--ink); resize: vertical; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
