@@ -1,0 +1,11 @@
+revoke execute on function public.log_historico() from public, anon, authenticated;
+revoke execute on function public.set_auditoria() from public, anon, authenticated;
+revoke execute on function public.is_membro() from public, anon;
+revoke execute on function public.definir_pin(text) from public, anon;
+revoke execute on function public.verificar_pin(text) from public, anon;
+revoke execute on function public.tem_pin() from public, anon;
+grant execute on function public.is_membro() to authenticated;
+grant execute on function public.definir_pin(text) to authenticated;
+grant execute on function public.verificar_pin(text) to authenticated;
+grant execute on function public.tem_pin() to authenticated;
+comment on table public.pins is 'Sem policies de propósito: acesso só pelas funções definir_pin/verificar_pin/tem_pin.';
