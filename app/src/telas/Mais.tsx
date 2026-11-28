@@ -1,22 +1,34 @@
 import { useCallback, useEffect, useState } from 'react'
 import { supabase, brl } from '../lib/supabase'
-import type { Base, Lancamento } from '../lib/dados'
+import type { Base } from '../lib/dados'
 import { fmtData, fmtDataHora } from '../lib/dados'
+
+type ItemLixeira = { tabela: 'lancamentos' | 'regras'; id: string; tipo: string; titulo: string; sub: string; excluido_em: string }
 
 export default function Mais({ base, recarregarBase, iaAtiva }: { base: Base; recarregarBase: () => void; iaAtiva: boolean }) {
   const [secao, setSecao] = useState<'menu' | 'lixeira' | 'regras'>('menu')
-  const [lixeira, setLixeira] = useState<Lancamento[]>([])
+  const [lixeira, setLixeira] = useState<ItemLixeira[]>([])
+  const [confirmaApagar, setConfirmaApagar] = useState<string | null>(null)
 
   const carregarLixeira = useCallback(async () => {
     const limite = new Date(Date.now() - 30 * 864e5).toISOString()
-    const { data } = await supabase.from('lancamentos').select('*').not('excluido_em', 'is', null).gte('excluido_em', limite).order('excluido_em', { ascending: false })
-    setLixeira((data ?? []) as Lancamento[])
-  }, [])
+    const [l, r] = await Promise.all([
+      supabase.from('lancamentos').select('id,descricao,valor,data,excluido_em').not('excluido_em', 'is', null).gte('excluido_em', limite),
+      supabase.from('regras').select('id,padrao,categoria_id,excluido_em').not('excluido_em', 'is', null).gte('excluido_em', limite),
+    ])
+    const nomeCat = (id: string) => base.categorias.find((c) => c.id === id)?.nome ?? ''
+    const itens: ItemLixeira[] = [
+      ...(l.data ?? []).map((x) => ({ tabela: 'lancamentos' as const, id: x.id, tipo: 'Lançamento', titulo: x.descricao, sub: `${fmtData(x.data)} · ${brl(x.valor)}`, excluido_em: x.excluido_em! })),
+      ...(r.data ?? []).map((x) => ({ tabela: 'regras' as const, id: x.id, tipo: 'Regra', titulo: x.padrao, sub: `→ ${nomeCat(x.categoria_id)}`, excluido_em: x.excluido_em! })),
+    ].sort((a, b) => b.excluido_em.localeCompare(a.excluido_em))
+    setLixeira(itens)
+  }, [base.categorias])
 
   useEffect(() => { if (secao === 'lixeira') carregarLixeira() }, [secao, carregarLixeira])
 
-  async function restaurar(id: string) {
-    await supabase.from('lancamentos').update({ excluido_em: null }).eq('id', id)
+  async function restaurar(item: ItemLixeira) {
+    await supabase.from(item.tabela).update({ excluido_em: null }).eq('id', item.id)
+    if (item.tabela === 'regras') recarregarBase()
     carregarLixeira()
   }
 
@@ -27,6 +39,7 @@ export default function Mais({ base, recarregarBase, iaAtiva }: { base: Base; re
 
   async function apagarRegra(id: string) {
     await supabase.from('regras').update({ excluido_em: new Date().toISOString() }).eq('id', id)
+    setConfirmaApagar(null)
     recarregarBase()
   }
 
@@ -39,9 +52,9 @@ export default function Mais({ base, recarregarBase, iaAtiva }: { base: Base; re
           <p className="mut sm">Itens excluídos nos últimos 30 dias.</p>
           <ul className="itens">
             {lixeira.map((l) => (
-              <li key={l.id}>
-                <div className="item-txt"><strong>{l.descricao}</strong><span className="mut sm">{fmtData(l.data)} · {brl(l.valor)} · excluído {fmtDataHora(l.excluido_em!)}</span></div>
-                <button className="sec" onClick={() => restaurar(l.id)}>Restaurar</button>
+              <li key={l.tabela + l.id}>
+                <div className="item-txt"><strong>{l.titulo}</strong><span className="mut sm">{l.tipo} · {l.sub} · excluído {fmtDataHora(l.excluido_em)}</span></div>
+                <button className="sec" onClick={() => restaurar(l)}>Restaurar</button>
               </li>
             ))}
             {!lixeira.length && <li className="mut">A lixeira está vazia.</li>}
@@ -66,7 +79,9 @@ export default function Mais({ base, recarregarBase, iaAtiva }: { base: Base; re
                 <select aria-label={`Categoria de ${r.padrao}`} value={r.categoria_id} onChange={(e) => mudarRegra(r.id, e.target.value)}>
                   {despesas.map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}
                 </select>
-                <button className="sec" onClick={() => apagarRegra(r.id)} aria-label={`Apagar regra ${r.padrao}`}>Apagar</button>
+                {confirmaApagar === r.id
+                  ? <button className="perigo" onClick={() => apagarRegra(r.id)}>Confirmar</button>
+                  : <button className="sec" onClick={() => setConfirmaApagar(r.id)} aria-label={`Apagar regra ${r.padrao}`}>Apagar</button>}
               </li>
             ))}
             {!base.regras.length && <li className="mut">Nenhuma regra ainda.</li>}

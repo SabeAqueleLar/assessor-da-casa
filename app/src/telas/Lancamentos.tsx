@@ -171,7 +171,7 @@ export default function Lancamentos({ base, iaAtiva, recarregarBase }: { base: B
       <div className="cartao">
         <div className="cab">
           <button className="sec" onClick={() => mudarMes(-1)} aria-label="Mês anterior">‹</button>
-          <h2 className="centro">{MESES[Number(mes.slice(5)) - 1]} de {mes.slice(0, 4)}</h2>
+          <h2 className="centro">{(() => { const n = MESES[Number(mes.slice(5)) - 1]; return n[0].toUpperCase() + n.slice(1) })()} de {mes.slice(0, 4)}</h2>
           <button className="sec" onClick={() => mudarMes(1)} aria-label="Próximo mês">›</button>
         </div>
         <div className="totais">

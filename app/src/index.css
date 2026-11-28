@@ -51,7 +51,7 @@ button:focus-visible, input:focus-visible { outline: 3px solid var(--teal); outl
 .pilha { display: grid; gap: 14px; }
 .cab { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
 .cab h2 { margin: 0; }
-.centro { text-align: center; flex: 1; text-transform: capitalize; }
+.centro { text-align: center; flex: 1; }
 .destaque { border-color: var(--teal); background: light-dark(#effaf9, #14262a); }
 .linha { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .duas { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
