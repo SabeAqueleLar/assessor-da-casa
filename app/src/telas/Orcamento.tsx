@@ -17,6 +17,9 @@ function cor(proj: number, meta: number) {
   return p <= 0.9 ? 'verde' : p <= 1 ? 'amarelo' : 'vermelho'
 }
 
+// Quanto da meta a projeção consome (1 = 100%). Sem meta, só entra no fim da lista.
+function risco(proj: number, meta: number) { return meta > 0 ? proj / meta : proj > 0 ? 0.0001 : 0 }
+
 function Barra({ gasto, meta, projecao, ritmo }: { gasto: number; meta: number; projecao: number; ritmo: number }) {
   const escala = Math.max(meta, gasto, projecao, 1)
   const c = cor(projecao, meta)
@@ -63,13 +66,15 @@ export default function Orcamento({ base, recarregarBase }: { base: Base; recarr
   const [limites, setLimites] = useState<Record<string, string>>({})
   const [novaRenda, setNovaRenda] = useState({ descricao: 'Salário', pessoa: 'Lucas', valor: '', dia: '15' })
   const [erro, setErro] = useState('')
+  const [ajustes, setAjustes] = useState<Record<string, number>>({})
+  const [reajuste, setReajuste] = useState<null | { fontes: Record<string, boolean> }>(null)
 
   const carregar = useCallback(async () => {
     const [y, m] = mes.split('-').map(Number)
     const fim = new Date(y, m, 0).getDate()
     const ini3 = new Date(y, m - 4, 1)
     const iniAnt = `${ini3.getFullYear()}-${String(ini3.getMonth() + 1).padStart(2, '0')}-01`
-    const [g, r, c, a, v] = await Promise.all([
+    const [g, r, c, a, v, aj] = await Promise.all([
       supabase.from('lancamentos').select('categoria_id,valor,data,vencimento_id').is('excluido_em', null).eq('tipo', 'despesa')
         .or('reembolso.is.null,reembolso.neq.reembolsado').gte('data', `${mes}-01`).lte('data', `${mes}-${fim}`),
       supabase.from('receitas_previstas').select('id,descricao,pessoa,valor,dia').is('excluido_em', null).eq('tipo', 'regular').eq('ativo', true),
@@ -77,7 +82,10 @@ export default function Orcamento({ base, recarregarBase }: { base: Base; recarr
       supabase.from('lancamentos').select('categoria_id,valor,data').is('excluido_em', null).eq('tipo', 'despesa')
         .or('reembolso.is.null,reembolso.neq.reembolsado').gte('data', iniAnt).lt('data', `${mes}-01`),
       supabase.from('vencimentos').select('categoria_id,valor').is('excluido_em', null).eq('status', 'aberta').gte('vencimento', `${mes}-01`).lte('vencimento', `${mes}-${fim}`),
+      supabase.from('orcamento_ajustes').select('grupo_id,delta').is('excluido_em', null).eq('competencia', mes),
     ])
+    setAjustes(Object.fromEntries((aj.data ?? []).map((x: { grupo_id: string; delta: number }) => [x.grupo_id, Number(x.delta)])))
+    setReajuste(null)
     setAbertos((v.data ?? []) as { categoria_id: string | null; valor: number | null }[])
     setGastos((g.data ?? []) as Gasto[])
     setAnteriores((a.data ?? []) as Gasto[])
@@ -96,6 +104,7 @@ export default function Orcamento({ base, recarregarBase }: { base: Base; recarr
   const ritmo = diasCorridos / diasMes
   const projetar = (v: number) => (mesAtual && diasCorridos > 0 ? (v / diasCorridos) * diasMes : v)
 
+  const r2 = (n: number) => Math.round(n * 100) / 100
   const renda = receitas.reduce((s, r) => s + Number(r.valor), 0)
 
   const porCategoria = useMemo(() => {
@@ -143,9 +152,53 @@ export default function Orcamento({ base, recarregarBase }: { base: Base; recarr
     const cats = base.categorias.filter((c) => c.grupo_id === g.id && c.tipo === 'despesa')
     const gasto = cats.reduce((s, c) => s + (porCategoria[c.id] ?? 0), 0)
     const pct = Number(versao === 'principal' ? g.pct_principal : versao === 'alternativa' ? g.pct_alternativa : (g.pct_personalizada ?? g.pct_principal))
-    const meta = (renda * pct) / 100
-    return { ...g, pct, meta, gasto, projecao: cats.reduce((s, c) => s + projCat(c.id), 0), cats }
-  })
+    const metaBase = (renda * pct) / 100
+    const ajuste = ajustes[g.id] ?? 0
+    const meta = Math.max(0, metaBase + ajuste)
+    const projecao = cats.reduce((s, c) => s + projCat(c.id), 0)
+    return { ...g, pct, metaBase, ajuste, meta, gasto, projecao, risco: risco(projecao, meta), cats }
+  }).sort((a, b) => b.risco - a.risco || a.ordem - b.ordem)
+
+  // Itens que pedem atenção: grupos e categorias com meta cuja projeção passa de 90% dela.
+  const atencao = [
+    ...grupos.filter((g) => g.meta > 0 && g.risco > 0.9).map((g) => ({ id: g.id, nome: g.nome, tipo: 'grupo' as const, proj: g.projecao, meta: g.meta, risco: g.risco })),
+    ...base.categorias.filter((c) => c.tipo === 'despesa' && Number(c.limite ?? 0) > 0).map((c) => ({ id: c.id, nome: c.nome, tipo: 'categoria' as const, proj: projCat(c.id), meta: Number(c.limite), risco: risco(projCat(c.id), Number(c.limite)) })).filter((c) => c.risco > 0.9),
+  ].sort((a, b) => b.risco - a.risco)
+
+  // Reajuste para fechar o mês: o que falta nos grupos estourados sai da folga dos que vão sobrar.
+  const LIBERDADE = (nome: string) => /liberdade/i.test(nome)
+  const deficits = grupos.filter((g) => g.meta > 0 && g.projecao > g.meta).map((g) => ({ id: g.id, falta: r2(g.projecao - g.meta) }))
+  const faltaTotal = deficits.reduce((s, d) => s + d.falta, 0)
+  const folgas = grupos.filter((g) => g.meta > 0 && g.projecao < g.meta).map((g) => ({ id: g.id, nome: g.nome, folga: r2(g.meta - g.projecao) }))
+  function proposta(fontes: Record<string, boolean>) {
+    const usadas = folgas.filter((f) => fontes[f.id])
+    const disponivel = usadas.reduce((s, f) => s + f.folga, 0)
+    const cobrir = Math.min(faltaTotal, disponivel)
+    const deltas: Record<string, number> = {}
+    // Tira de cada fonte proporcionalmente à folga dela; entrega a cada grupo estourado proporcionalmente ao que falta.
+    for (const f of usadas) deltas[f.id] = -r2(disponivel ? (f.folga / disponivel) * cobrir : 0)
+    for (const d of deficits) deltas[d.id] = r2(faltaTotal ? (d.falta / faltaTotal) * cobrir : 0)
+    const soma = r2(Object.values(deltas).reduce((a, b) => a + b, 0))
+    if (soma !== 0 && deficits[0]) deltas[deficits[0].id] = r2(deltas[deficits[0].id] - soma)
+    return { deltas, cobrir, resta: r2(faltaTotal - cobrir) }
+  }
+  function abrirReajuste() {
+    setReajuste({ fontes: Object.fromEntries(folgas.map((f) => [f.id, !LIBERDADE(f.nome)])) })
+  }
+  async function aplicarReajuste() {
+    if (!reajuste) return
+    const { deltas } = proposta(reajuste.fontes)
+    // Soma com um reajuste já existente no mês.
+    const linhas = Object.entries(deltas).filter(([, d]) => d !== 0).map(([grupo_id, d]) => ({ competencia: mes, grupo_id, delta: r2((ajustes[grupo_id] ?? 0) + d), excluido_em: null }))
+    const { error } = await supabase.from('orcamento_ajustes').upsert(linhas, { onConflict: 'competencia,grupo_id' })
+    if (error) { setErro('Não foi possível salvar o reajuste.'); return }
+    carregar()
+  }
+  async function desfazerReajuste() {
+    await supabase.from('orcamento_ajustes').update({ excluido_em: new Date().toISOString() }).eq('competencia', mes).is('excluido_em', null)
+    carregar()
+  }
+  const temAjuste = Object.values(ajustes).some((d) => d !== 0)
   const semGrupo = porCategoria['sem'] ?? 0
   const totalGasto = gastos.reduce((s, g) => s + Number(g.valor), 0)
   const totalProj = [...new Set([...gastos.map((g) => g.categoria_id ?? 'sem'), ...abertos.map((a) => a.categoria_id ?? 'sem')])].reduce((s, k) => s + projCat(k), 0)
@@ -165,7 +218,6 @@ export default function Orcamento({ base, recarregarBase }: { base: Base; recarr
 
   const [grupoDiferenca, setGrupoDiferenca] = useState('')
   const fechado = Math.abs(somaPct - 100) < 0.005
-  const r2 = (n: number) => Math.round(n * 100) / 100
   const fmtPct = (n: number) => String(r2(n)).replace('.', ',')
 
   // Distribui a diferença proporcionalmente ao peso de cada grupo; o resíduo do arredondamento vai para o maior grupo.
@@ -293,6 +345,55 @@ export default function Orcamento({ base, recarregarBase }: { base: Base; recarr
         </div>
       )}
 
+      {renda > 0 && (atencao.length > 0 || temAjuste) && (
+        <div className="cartao atencao">
+          <h2>{atencao.length ? 'Pedem atenção' : 'Orçamento do mês'}</h2>
+          {atencao.length > 0 && (
+            <ul className="lista-atencao">
+              {atencao.map((a) => (
+                <li key={a.tipo + a.id} className={cor(a.proj, a.meta)}>
+                  <span>{a.nome}{a.tipo === 'categoria' && <span className="mut sm"> · categoria</span>}</span>
+                  <span className="sm">{a.proj > a.meta ? `passa ${brl(a.proj - a.meta)} da meta` : `usa ${Math.round(a.risco * 100)}% da meta`}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {temAjuste && (
+            <p className="mut sm">Este mês tem reajuste: {grupos.filter((g) => g.ajuste).map((g) => `${g.nome} ${g.ajuste > 0 ? '+' : '−'}${brl(Math.abs(g.ajuste))}`).join(' · ')}. <button className="link" onClick={desfazerReajuste}>Desfazer</button></p>
+          )}
+          {mesAtual && faltaTotal > 0 && !reajuste && (
+            folgas.length
+              ? <button className="pri" onClick={abrirReajuste}>Reajustar para fechar o mês</button>
+              : <p className="sm erro">Nenhum grupo tem folga para remanejar: o mês tende a fechar {brl(faltaTotal)} acima das metas.</p>
+          )}
+          {reajuste && (() => {
+            const p = proposta(reajuste.fontes)
+            return (
+              <div className="bloco form">
+                <p className="sm">Faltam <strong>{brl(faltaTotal)}</strong> nos grupos estourados. De onde tirar? (vale só para {MESES[m - 1].toLowerCase()}; as porcentagens não mudam)</p>
+                {folgas.map((f) => (
+                  <label key={f.id} className="check">
+                    <input type="checkbox" checked={!!reajuste.fontes[f.id]} onChange={(e) => setReajuste({ fontes: { ...reajuste.fontes, [f.id]: e.target.checked } })} />
+                    <span>{f.nome} <span className="mut sm">folga prevista {brl(f.folga)}{LIBERDADE(f.nome) ? ' · reduz o que iria para investimento' : ''}</span></span>
+                  </label>
+                ))}
+                <ul className="previa">
+                  {grupos.filter((g) => p.deltas[g.id]).map((g) => (
+                    <li key={g.id}><span>{g.nome}</span><span className={p.deltas[g.id] > 0 ? 'sobe' : 'desce'}>{brl(g.meta)} → {brl(g.meta + p.deltas[g.id])}</span></li>
+                  ))}
+                </ul>
+                {p.resta > 0 && <p className="sm erro">Mesmo assim faltam {brl(p.resta)}: o mês fecha acima da renda se o ritmo continuar.</p>}
+                <div className="linha">
+                  <button className="pri" disabled={!p.cobrir} onClick={aplicarReajuste}>Aplicar reajuste</button>
+                  <button className="sec" onClick={() => setReajuste(null)}>Cancelar</button>
+                </div>
+                <p className="mut sm">A projeção segue o ritmo de gastos do mês; no começo do mês ela oscila mais.</p>
+              </div>
+            )
+          })()}
+        </div>
+      )}
+
       <div className="cartao">
         <div className="cab"><h2>Por grupo</h2>
           {editando ? <button className="pri" onClick={salvarLimites}>Salvar metas</button> : <button className="sec" onClick={() => setEditando(true)}>Metas por categoria</button>}
@@ -300,15 +401,15 @@ export default function Orcamento({ base, recarregarBase }: { base: Base; recarr
         <ul className="grupos">
           {grupos.map((g) => (
             <li key={g.id}>
-              <button className="grupo-cab" onClick={() => setAberto(aberto === g.id ? null : g.id)} aria-expanded={aberto === g.id}>
+              <button className="grupo-cab" onClick={() => setAberto(aberto === g.id ? '' : g.id)} aria-expanded={aberto === g.id || (aberto === null && g.risco > 1)}>
                 <span className="g-nome">{g.nome} <span className="mut sm">{g.pct}%{g.pct !== Number(g.pct_principal) ? <span className="ideal"> · ideal {Number(g.pct_principal)}%</span> : null}</span></span>
-                <span className="g-val">{brl(g.gasto)} <span className="mut sm">de {brl(g.meta)}</span></span>
+                <span className="g-val">{brl(g.gasto)} <span className="mut sm">de {brl(g.meta)}{g.ajuste ? ' (reajustada)' : ''}</span></span>
               </button>
               <Comparativo {...comparativo(g.cats.map((c) => c.id), g.projecao)} mesAtual={mesAtual} nomeMesAnt={nomeMesAnt} nMeses={mesesComDados.length} />
               <Barra gasto={g.gasto} meta={g.meta} projecao={g.projecao} ritmo={mesAtual ? ritmo : 1} />
-              {(aberto === g.id || editando) && (
+              {(aberto === g.id || editando || (aberto === null && g.risco > 1)) && (
                 <ul className="cats">
-                  {g.cats.map((c) => {
+                  {[...g.cats].sort((a, b) => risco(projCat(b.id), Number(b.limite ?? 0)) - risco(projCat(a.id), Number(a.limite ?? 0)) || projCat(b.id) - projCat(a.id)).map((c) => {
                     const gc = porCategoria[c.id] ?? 0
                     const lim = Number(c.limite ?? 0)
                     const cmp = comparativo([c.id], projCat(c.id))
