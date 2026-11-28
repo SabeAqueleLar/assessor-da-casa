@@ -3,6 +3,8 @@ import { supabase, brl } from '../lib/supabase'
 import type { Base } from '../lib/dados'
 import { numero } from '../lib/dados'
 
+type Versao = 'principal' | 'alternativa' | 'personalizada'
+
 const MESES = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro']
 
 type Gasto = { categoria_id: string | null; valor: number; data: string }
@@ -32,7 +34,8 @@ export default function Orcamento({ base, recarregarBase }: { base: Base; recarr
   const [mes, setMes] = useState(() => new Date().toISOString().slice(0, 7))
   const [gastos, setGastos] = useState<Gasto[]>([])
   const [receitas, setReceitas] = useState<Receita[]>([])
-  const [versao, setVersao] = useState<'principal' | 'alternativa'>('principal')
+  const [versao, setVersao] = useState<Versao>('principal')
+  const [editPct, setEditPct] = useState<Record<string, string> | null>(null)
   const [aberto, setAberto] = useState<string | null>(null)
   const [editando, setEditando] = useState(false)
   const [limites, setLimites] = useState<Record<string, string>>({})
@@ -50,7 +53,7 @@ export default function Orcamento({ base, recarregarBase }: { base: Base; recarr
     ])
     setGastos((g.data ?? []) as Gasto[])
     setReceitas((r.data ?? []) as Receita[])
-    if (c.data?.valor === 'alternativa') setVersao('alternativa')
+    if (c.data?.valor === 'alternativa' || c.data?.valor === 'personalizada') setVersao(c.data.valor)
   }, [mes])
 
   useEffect(() => { carregar() }, [carregar])
@@ -75,7 +78,7 @@ export default function Orcamento({ base, recarregarBase }: { base: Base; recarr
   const grupos = base.grupos.map((g) => {
     const cats = base.categorias.filter((c) => c.grupo_id === g.id && c.tipo === 'despesa')
     const gasto = cats.reduce((s, c) => s + (porCategoria[c.id] ?? 0), 0)
-    const pct = Number(versao === 'principal' ? g.pct_principal : g.pct_alternativa)
+    const pct = Number(versao === 'principal' ? g.pct_principal : versao === 'alternativa' ? g.pct_alternativa : (g.pct_personalizada ?? g.pct_principal))
     const meta = (renda * pct) / 100
     return { ...g, pct, meta, gasto, projecao: projetar(gasto), cats }
   })
@@ -83,9 +86,27 @@ export default function Orcamento({ base, recarregarBase }: { base: Base; recarr
   const totalGasto = gastos.reduce((s, g) => s + Number(g.valor), 0)
   const totalProj = projetar(totalGasto)
 
-  async function trocarVersao(v: 'principal' | 'alternativa') {
+  async function trocarVersao(v: Versao) {
     setVersao(v)
     await supabase.from('config').update({ valor: v }).eq('chave', 'orcamento_versao')
+  }
+
+  function abrirEdicaoPct() {
+    const atual: Record<string, string> = {}
+    for (const g of grupos) atual[g.id] = String(g.pct).replace('.', ',')
+    setEditPct(atual)
+  }
+
+  const somaPct = editPct ? Object.values(editPct).reduce((s, v) => s + (numero(v) ?? 0), 0) : 0
+
+  async function salvarPct() {
+    if (!editPct) return
+    for (const [id, v] of Object.entries(editPct)) {
+      await supabase.from('grupos').update({ pct_personalizada: numero(v) ?? 0 }).eq('id', id)
+    }
+    setEditPct(null)
+    await trocarVersao('personalizada')
+    recarregarBase()
   }
 
   async function salvarLimites() {
@@ -131,10 +152,25 @@ export default function Orcamento({ base, recarregarBase }: { base: Base; recarr
         <div className="legenda sm">
           <span><i className="l-real" /> gasto</span><span><i className="l-proj" /> projeção</span><span><i className="l-meta" /> meta</span>{mesAtual && <span><i className="l-ritmo" /> onde deveria estar hoje</span>}
         </div>
-        <div className="segmento duas-op" role="radiogroup" aria-label="Versão do método">
-          <button role="radio" aria-checked={versao === 'principal'} className={versao === 'principal' ? 'on' : ''} onClick={() => trocarVersao('principal')}>Versão principal</button>
+        <div className="segmento" role="radiogroup" aria-label="Divisão do orçamento">
+          <button role="radio" aria-checked={versao === 'principal'} className={versao === 'principal' ? 'on' : ''} onClick={() => trocarVersao('principal')}>Principal</button>
           <button role="radio" aria-checked={versao === 'alternativa'} className={versao === 'alternativa' ? 'on' : ''} onClick={() => trocarVersao('alternativa')}>Alternativa</button>
+          <button role="radio" aria-checked={versao === 'personalizada'} className={versao === 'personalizada' ? 'on' : ''} onClick={() => trocarVersao('personalizada')}>A nossa</button>
         </div>
+        {!editPct && <button className="link" onClick={abrirEdicaoPct}>Ajustar as porcentagens</button>}
+        {editPct && (
+          <div className="bloco form">
+            <p className="mut sm">Defina a divisão de vocês. O ideal do método fica ao lado como referência.</p>
+            {base.grupos.map((g) => (
+              <div key={g.id} className="pct-linha">
+                <span>{g.nome}<small className="ideal">ideal {Number(g.pct_principal)}%{Number(g.pct_alternativa) !== Number(g.pct_principal) ? ` · alt. ${Number(g.pct_alternativa)}%` : ''}</small></span>
+                <span className="pct-campo"><input inputMode="decimal" aria-label={`Porcentagem de ${g.nome}`} value={editPct[g.id] ?? ''} onChange={(e) => setEditPct({ ...editPct, [g.id]: e.target.value })} />%</span>
+              </div>
+            ))}
+            <p className={`sm ${Math.abs(somaPct - 100) < 0.01 ? 'ok' : 'erro'}`}>Total: {somaPct.toLocaleString('pt-BR')}%{Math.abs(somaPct - 100) < 0.01 ? '' : ' (o ideal é somar 100%)'}</p>
+            <div className="linha"><button className="pri" onClick={salvarPct}>Salvar e usar</button><button className="sec" onClick={() => setEditPct(null)}>Cancelar</button></div>
+          </div>
+        )}
       </div>
 
       {renda === 0 && (
@@ -161,7 +197,7 @@ export default function Orcamento({ base, recarregarBase }: { base: Base; recarr
           {grupos.map((g) => (
             <li key={g.id}>
               <button className="grupo-cab" onClick={() => setAberto(aberto === g.id ? null : g.id)} aria-expanded={aberto === g.id}>
-                <span className="g-nome">{g.nome} <span className="mut sm">{g.pct}%</span></span>
+                <span className="g-nome">{g.nome} <span className="mut sm">{g.pct}%{g.pct !== Number(g.pct_principal) ? <span className="ideal"> · ideal {Number(g.pct_principal)}%</span> : null}</span></span>
                 <span className="g-val">{brl(g.gasto)} <span className="mut sm">de {brl(g.meta)}</span></span>
               </button>
               <Barra gasto={g.gasto} meta={g.meta} projecao={g.projecao} ritmo={mesAtual ? ritmo : 1} />
