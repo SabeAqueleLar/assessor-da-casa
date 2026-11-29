@@ -359,3 +359,14 @@ input[type=checkbox] { accent-color: var(--green); width: 20px; height: 20px; mi
 .busca-res { list-style: none; margin: 0; padding: 8px; display: grid; gap: 6px; max-height: 40vh; overflow-y: auto; border: 1px solid var(--line); border-radius: 14px; background: var(--card); }
 .busca-res li { display: grid; gap: 2px; padding: 6px 8px; border-radius: 10px; background: var(--fill); font-size: 14px; }
 .carregar-mais { align-self: center; font-size: 13px; }
+
+/* ---------- com quem falar: Assessor ou o outro membro */
+.destino { display: flex; gap: 6px; }
+.destino button { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 12px 0 4px; border-radius: 17px; border: 1px solid var(--line); background: var(--card); color: var(--mut); font: inherit; font-size: 13px; font-weight: 600; }
+.destino button.on { color: var(--ink); border-color: var(--green); background: var(--green-soft); }
+.modo-conversa .destino button.on { border-color: #4d8dff; background: rgba(77,141,255,.15); }
+.destino .avatar { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: #2f4566; color: #fff; font-size: 13px; font-weight: 700; }
+.destino .assessor-av { background: var(--fill-2); font-size: 14px; }
+.modo-conversa .barra-msg textarea { border-color: #4d8dff; }
+.modo-conversa .redondo { background: #4d8dff; color: #fff; }
+.msg-acoes.outro { align-self: flex-start; }

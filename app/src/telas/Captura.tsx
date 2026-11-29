@@ -46,7 +46,7 @@ type Botao = { rotulo: string; acao: string }
 // Mensagem salva no banco (tabela chat_mensagens), compartilhada entre os dois. autor nulo = Assessor.
 export type Linha = {
   id: number; autor: string | null; texto: string | null; audio: boolean; anexo_path: string | null; anexo_nome: string | null
-  lanc: LancChat | null; botoes: Botao[] | null; tom: string | null; criado_em: string; excluido_em: string | null
+  lanc: LancChat | null; botoes: Botao[] | null; tom: string | null; criado_em: string; excluido_em: string | null; para?: 'assessor' | 'conversa'
 }
 type NovaMsg = { de?: 'assessor'; texto?: string | null; tom?: string; botoes?: Botao[]; lanc?: LancChat }
 
@@ -88,6 +88,10 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome, meuId }: { ba
   const [buscando, setBuscando] = useState(false)
   const [termo, setTermo] = useState('')
   const [achados, setAchados] = useState<Linha[] | null>(null)
+  // Com quem estou falando: o Assessor (lança e responde) ou o outro membro (conversa, o Assessor ignora).
+  const [modo, setModo] = useState<'assessor' | 'conversa'>('assessor')
+  const outros = base.membros.filter((x) => x.user_id !== meuId)
+  const nomeOutro = outros.map((x) => x.nome).join(' e ') || 'Conversa'
   const lancRef = useRef(lancCache)
   const fila = useRef<Promise<unknown>>(Promise.resolve())
   const rolarFim = useRef(true)
@@ -500,32 +504,49 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome, meuId }: { ba
     return 'Ainda não sei responder isso. Experimente: "quanto gastamos no mercado esse mês?", "o que vence essa semana?" ou "quanto falta pagar?".'
   }
 
+  // "Lançar isto": transforma uma mensagem de conversa em lançamento.
+  async function lancarMensagem(m: Linha) {
+    setSelecionada(null)
+    if (!m.texto) return
+    await supabase.from('chat_mensagens').update({ para: 'assessor' }).eq('id', m.id)
+    aplicar([{ ...m, para: 'assessor' }])
+    if (iaAtiva) {
+      setDigitando(true)
+      const r = await iaInterpretar(m.texto, base, null).catch(() => null)
+      if (r && r.tipo !== 'transferencia' && !r.eh_holerite) { await iniciarLanc(r, null); return }
+    }
+    await iniciarLanc(interpretarLocal(m.texto), null)
+  }
+
   async function enviar(textoAudio?: string, audio = false) {
     const msg = (textoAudio ?? texto).trim()
     const arq = arquivo, holerite = ehHolerite
     if (!msg && !arq) return
     setTexto(''); setDica(''); setArquivo(null); setEhHolerite(false)
-    let anexo_path: string | null = null
-    if (arq) { try { anexo_path = await enviarAnexo(arq) } catch { /* segue sem guardar o anexo */ } }
-    await inserir({ autor: meuId, texto: msg || null, audio, anexo_path, anexo_nome: arq ? (holerite ? 'Holerite · ' : '') + arq.name : null }).catch(() => 0)
-    // Resposta a uma pergunta do Assessor (valor, categoria ou cartão) sem gastar IA.
-    const p = perguntaAtual()
-    if (p && !arq && msg) {
+    // Resposta a uma pergunta do Assessor (valor, categoria ou cartão), sem gastar IA.
+    const p = modo === 'assessor' && !arq && msg ? perguntaAtual() : null
+    let resposta: { campo: Campo; valor: string } | null = null
+    if (p) {
       const l = lancRef.current.get(p.msgId)
       const alvo = normalizar(msg)
-      if (l && p.campo === 'valor' && numero(msg)) { await mudarCampo(p.msgId, 'valor', msg); return }
+      if (l && p.campo === 'valor' && numero(msg)) resposta = { campo: 'valor', valor: msg }
       if (l && p.campo === 'categoria') {
         const c = base.categorias.find((x) => x.tipo === l.r.tipo && normalizar(x.nome) === alvo) ?? base.categorias.find((x) => x.tipo === l.r.tipo && normalizar(x.nome).includes(alvo))
-        if (c) { await mudarCampo(p.msgId, 'categoria_id', c.id); return }
+        if (c) resposta = { campo: 'categoria_id', valor: c.id }
       }
       if (l && p.campo === 'cartao') {
         const c = base.cartoes.find((x) => normalizar(x.apelido).includes(alvo) || (x.final4 && msg.includes(x.final4)))
-        if (c) { await mudarCampo(p.msgId, 'cartao_id', c.id); return }
+        if (c) resposta = { campo: 'cartao_id', valor: c.id }
       }
-      // Mensagem nova, não é resposta: a pergunta anterior fica de lado (o cartão continua lá para completar).
-      const ant = lancRef.current.get(p.msgId)
-      if (ant) { ant.aberta = false; sync(p.msgId) }
     }
+    // Conversa (o Assessor não processa): modo "conversa" escolhido, ou mensagem sem número, sem anexo e sem pergunta.
+    const conversa = modo === 'conversa' || (!arq && !resposta && !/\d/.test(msg) && !ehPergunta(msg))
+    let anexo_path: string | null = null
+    if (arq) { try { anexo_path = await enviarAnexo(arq) } catch { /* segue sem guardar o anexo */ } }
+    await inserir({ autor: meuId, texto: msg || null, audio, anexo_path, anexo_nome: arq ? (holerite ? 'Holerite · ' : '') + arq.name : null, para: conversa ? 'conversa' : 'assessor' }).catch(() => 0)
+    if (conversa) return
+    if (p && resposta) { await mudarCampo(p.msgId, resposta.campo, resposta.valor); return }
+    if (p) { const ant = lancRef.current.get(p.msgId); if (ant) { ant.aberta = false; sync(p.msgId) } }
     // Perguntas sobre os gastos e as contas: o app responde com os dados que já tem, sem IA.
     if (!arq && msg && ehPergunta(msg)) { setDigitando(true); await add({ texto: await responder(msg) }); return }
     if (!iaAtiva) {
@@ -647,16 +668,22 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome, meuId }: { ba
               {dia !== diaAnt && <div className="separador-dia"><span>{rotuloDia(dia)}</span></div>}
               {de === 'outro' && !anteriorMesmoAutor && <div className="autor-nome">{nome}</div>}
               <div className={`bolha ${de}${m.tom ? ' ' + m.tom : ''}${l ? ' com-lanc' : ''}${m.excluido_em ? ' apagada' : ''}`}
-                onClick={() => { if (de === 'eu' && !m.excluido_em) setSelecionada(selecionada === m.id ? null : m.id) }}>
+                onClick={() => { if (de !== 'assessor' && !m.excluido_em) setSelecionada(selecionada === m.id ? null : m.id) }}>
                 {m.excluido_em ? <span>🚫 Mensagem apagada</span> : <>
                   {m.anexo_path && (ehImagem(m.anexo_path) ? <AnexoImg caminho={m.anexo_path} /> : <span className="arq">📄 {m.anexo_nome ?? 'Arquivo'}</span>)}
                   {m.texto && <span className="txt">{m.audio && <span aria-label="Áudio">🎤 </span>}{m.texto}</span>}
                   {l && <CartaoChat base={base} l={l} onMudar={(c, v) => mudarCampo(m.id, c, v)} onDesfazer={() => desfazer(m.id)} />}
                   {m.botoes && <div className="bolha-botoes">{m.botoes.map((b) => <button key={b.acao} type="button" className="sec" onClick={(e) => { e.stopPropagation(); clicarBotao(m, b) }}>{b.rotulo}</button>)}</div>}
-                  <span className="hora">{new Date(m.criado_em).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span>
+                  <span className="hora">{m.para === 'conversa' && de !== 'assessor' ? '💬 ' : ''}{new Date(m.criado_em).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span>
                 </>}
               </div>
-              {selecionada === m.id && <div className="msg-acoes"><button type="button" className="link" onClick={() => apagarMensagem(m.id)}>Apagar mensagem</button><button type="button" className="link" onClick={() => setSelecionada(null)}>Cancelar</button></div>}
+              {selecionada === m.id && (
+                <div className={`msg-acoes ${de}`}>
+                  {m.para === 'conversa' && m.texto && <button type="button" className="link" onClick={() => lancarMensagem(m)}>💰 Lançar isto</button>}
+                  {de === 'eu' && <button type="button" className="link" onClick={() => apagarMensagem(m.id)}>Apagar mensagem</button>}
+                  <button type="button" className="link" onClick={() => setSelecionada(null)}>Cancelar</button>
+                </div>
+              )}
             </div>
           )
         })}
@@ -664,7 +691,15 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome, meuId }: { ba
         <div ref={fimRef} />
       </div>
 
-      <div className="composer">
+      <div className={`composer${modo === 'conversa' ? ' modo-conversa' : ''}`}>
+        <div className="destino" role="radiogroup" aria-label="Falar com">
+          <button type="button" role="radio" aria-checked={modo === 'assessor'} className={modo === 'assessor' ? 'on' : ''} onClick={() => setModo('assessor')}>
+            <span className="avatar assessor-av" aria-hidden>🤖</span>Assessor
+          </button>
+          <button type="button" role="radio" aria-checked={modo === 'conversa'} className={modo === 'conversa' ? 'on' : ''} onClick={() => { setModo('conversa'); setMenu(false) }}>
+            <span className="avatar" aria-hidden>{outros[0]?.nome?.[0]?.toUpperCase() ?? '💬'}</span>{nomeOutro}
+          </button>
+        </div>
         {menu && (
           <div className="clipe-menu" role="menu">
             <button role="menuitem" onClick={() => fotoRef.current?.click()}><span>📷</span>Print ou foto</button>
@@ -699,7 +734,7 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome, meuId }: { ba
               <button type="button" className="clipe" onClick={() => setMenu((v) => !v)} aria-label="Anexar" aria-expanded={menu}>
                 <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21 12.5 12.6 21a5.5 5.5 0 0 1-7.8-7.8l8.9-8.9a3.7 3.7 0 0 1 5.2 5.2l-8.9 8.9a1.8 1.8 0 0 1-2.6-2.6L16 7.4" /></svg>
               </button>
-              <textarea rows={1} value={texto} onChange={(e) => setTexto(e.target.value)} placeholder="Mensagem" aria-label="Mensagem"
+              <textarea rows={1} value={texto} onChange={(e) => setTexto(e.target.value)} placeholder={modo === 'conversa' ? `Mensagem para ${nomeOutro}` : 'Mensagem para o Assessor'} aria-label="Mensagem"
                 onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !('ontouchstart' in window)) { e.preventDefault(); enviar() } }} />
             </>
           )}

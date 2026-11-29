@@ -97,7 +97,7 @@ Deno.serve(async (req) => {
   const lista = (membros ?? []) as Membro[]
 
   const falhas: { status: number | null; corpo: string; host: string }[] = []
-  async function enviar(userIds: string[], msg: Msg, tipo: string, chave?: string) {
+  async function enviar(userIds: string[], msg: Msg, tipo: string, chave?: string, registrar = true) {
     const { data: subs } = await db.from('push_inscricoes').select('id,user_id,endpoint,chaves').in('user_id', userIds)
     let ok = 0
     for (const s of subs ?? []) {
@@ -112,7 +112,7 @@ Deno.serve(async (req) => {
         if (err.statusCode === 410) await db.from('push_inscricoes').delete().eq('id', s.id)
       }
     }
-    for (const uid of userIds) await db.from('avisos_enviados').insert({ tipo, user_id: uid, chave: chave ?? null, titulo: msg.titulo, corpo: msg.corpo, url: msg.url ?? '/' })
+    if (registrar) for (const uid of userIds) await db.from('avisos_enviados').insert({ tipo, user_id: uid, chave: chave ?? null, titulo: msg.titulo, corpo: msg.corpo, url: msg.url ?? '/' })
     return ok
   }
 
@@ -122,6 +122,14 @@ Deno.serve(async (req) => {
   if (acao === 'teste') {
     const n = await enviar([soUsuario!], { titulo: '✓ Teste: notificações ativas neste celular', corpo: 'Você vai receber aqui os avisos de contas, lançamentos e o relatório da semana.', url: '/' }, 'teste')
     return json({ enviados: n, falhas })
+  }
+
+  // ---------- recado no chat de um membro para o outro (gatilho do banco, só com o segredo do agendador)
+  if (acao === 'mensagem') {
+    const outros = todos.filter((id) => id !== String(corpo.autor ?? ''))
+    if (!outros.length) return json({ enviados: 0 })
+    const n = await enviar(outros, { titulo: `💬 ${String(corpo.titulo ?? 'Mensagem').slice(0, 40)}`, corpo: String(corpo.corpo ?? '').slice(0, 200), url: '/?aba=lancar', tag: 'chat' }, 'mensagem', undefined, false)
+    return json({ enviados: n })
   }
 
   // ---------- boleto recebido por e-mail (chamado pela função boletos-email, só com o segredo do agendador)
