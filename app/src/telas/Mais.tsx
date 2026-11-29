@@ -4,7 +4,9 @@ import type { Base } from '../lib/dados'
 import { fmtData, fmtDataHora } from '../lib/dados'
 import Reembolsos from './Reembolsos'
 import Sazonais from './Sazonais'
-import Arquivo from './Arquivo'
+import Arquivo, { carregarArquivo } from './Arquivo'
+
+const TABELAS_LIXEIRA = ['lancamentos', 'regras', 'contas_bancarias', 'receitas_previstas', 'sazonais', 'cartoes', 'contas_fixas', 'grupos', 'categorias'] as const
 import { ativarPush, desativarPush, enviarTeste, estadoPush } from '../lib/notificacoes'
 import { ativarBio, bioAtivaAqui, bioDisponivel, desativarBio } from '../lib/biometria'
 
@@ -21,10 +23,14 @@ export default function Mais({ base, recarregarBase, iaAtiva, inicial }: { base:
     const limite = new Date(Date.now() - 30 * 864e5).toISOString()
     Promise.all([
       supabase.from('lancamentos').select('id', { count: 'exact', head: true }).is('excluido_em', null).in('reembolso', ['solicitar', 'aguardando']),
-      supabase.from('lancamentos').select('id', { count: 'exact', head: true }).not('excluido_em', 'is', null).gte('excluido_em', limite),
-      supabase.from('vencimentos').select('id', { count: 'exact', head: true }).is('excluido_em', null).or('boleto_path.not.is.null,comprovante_path.not.is.null'),
-    ]).then(([r, l, a]) => setCont({ reembolsos: r.count ?? 0, lixeira: l.count ?? 0, arquivo: a.count ?? 0 })).catch(() => {})
-  }, [secao])
+      carregarArquivo(base),
+      ...TABELAS_LIXEIRA.map((t) => supabase.from(t).select('id', { count: 'exact', head: true }).not('excluido_em', 'is', null).gte('excluido_em', limite)),
+    ]).then(([r, docs, ...lix]) => setCont({
+      reembolsos: (r as { count: number | null }).count ?? 0,
+      arquivo: (docs as unknown[]).length,
+      lixeira: (lix as unknown as { count: number | null }[]).reduce((s2, x) => s2 + (x.count ?? 0), 0),
+    })).catch(() => {})
+  }, [secao, base])
   const [lixeira, setLixeira] = useState<ItemLixeira[]>([])
   const [confirmaApagar, setConfirmaApagar] = useState<string | null>(null)
   const [push, setPush] = useState<string>('…')
@@ -166,13 +172,15 @@ export default function Mais({ base, recarregarBase, iaAtiva, inicial }: { base:
 
   return (
     <section className="pilha">
+      <h2 className="titulo-secao">Do dia a dia</h2>
       <div className="cartao menu">
         <button onClick={() => setSecao('reembolsos')}><span className="menu-txt">Reembolsos{cont?.reembolsos ? <small className="pendente">{cont.reembolsos} pendente{cont.reembolsos > 1 ? 's' : ''}</small> : <small className="mut">nada pendente</small>}</span></button>
-        <button onClick={() => setSecao('arquivo')}><span className="menu-txt">Arquivo de boletos e comprovantes{cont ? <small className="mut">{cont.arquivo} arquivo{cont.arquivo === 1 ? '' : 's'}</small> : null}</span></button>
+        <button onClick={() => setSecao('arquivo')}><span className="menu-txt">Arquivo de boletos e comprovantes{cont ? <small className="mut">{cont.arquivo} ite{cont.arquivo === 1 ? 'm' : 'ns'}</small> : null}</span></button>
         <button onClick={() => setSecao('sazonais')}><span className="menu-txt">Gastos sazonais<small className="mut">{base.sazonais.length} cadastrado{base.sazonais.length === 1 ? '' : 's'}</small></span></button>
         <button onClick={() => setSecao('regras')}><span className="menu-txt">Regras de categorização<small className="mut">{base.regras.length} regra{base.regras.length === 1 ? '' : 's'}</small></span></button>
-        <button onClick={() => setSecao('lixeira')}><span className="menu-txt">Lixeira{cont ? <small className="mut">{cont.lixeira} ite{cont.lixeira === 1 ? 'm' : 'ns'} nos últimos 30 dias</small> : null}</span></button>
+        <button onClick={() => setSecao('lixeira')}><span className="menu-txt">Lixeira{cont ? <small className="mut">{cont.lixeira} ite{cont.lixeira === 1 ? 'm' : 'ns'} para restaurar</small> : null}</span></button>
       </div>
+      <h2 className="titulo-secao">Configurações</h2>
       <div className="cartao">
         <h2>Notificações</h2>
         <p className="mut sm">8h30: contas vencendo ou vencidas e reembolsos. 20h30: aviso se ninguém lançou nada e contas que vencem hoje. Domingo 19h: relatório da semana, repetido até você abrir o app.</p>

@@ -58,6 +58,8 @@ function Comparativo({ atual, anterior, media, mesAtual, nomeMesAnt, nMeses }: {
 
 export default function Orcamento({ base, recarregarBase, irPara }: { base: Base; recarregarBase: () => void; irPara?: (aba: Aba, sub?: string) => void }) {
   const [verLegenda, setVerLegenda] = useState(false)
+  const [passosAbertos, setPassosAbertos] = useState(false)
+  const [verAtencao, setVerAtencao] = useState(false)
   const [reembolsosPend, setReembolsosPend] = useState(0)
   const [nFixas, setNFixas] = useState<number | null>(null)
   const [passosPulados, setPassosPulados] = useState(() => { try { return localStorage.getItem('assessor-passos-pulados') === '1' } catch { return false } })
@@ -90,7 +92,7 @@ export default function Orcamento({ base, recarregarBase, irPara }: { base: Base
         .or('reembolso.is.null,reembolso.neq.reembolsado').gte('data', `${mes}-01`).lte('data', `${mes}-${fim}`),
       supabase.from('receitas_previstas').select('id,descricao,pessoa,valor,dia').is('excluido_em', null).eq('tipo', 'regular').eq('ativo', true),
       supabase.from('config').select('valor').eq('chave', 'orcamento_versao').maybeSingle(),
-      supabase.from('lancamentos').select('categoria_id,valor,data').is('excluido_em', null).eq('tipo', 'despesa')
+      supabase.from('lancamentos').select('categoria_id,valor,data,vencimento_id').is('excluido_em', null).eq('tipo', 'despesa')
         .or('reembolso.is.null,reembolso.neq.reembolsado').gte('data', iniAnt).lt('data', `${mes}-01`),
       // Contas atrasadas de meses anteriores entram na projeção do mês atual (contam no mês em que forem pagas).
       supabase.from('vencimentos').select('categoria_id,valor').is('excluido_em', null).eq('status', 'aberta').gte('vencimento', mes === hoje().slice(0, 7) ? '1900-01-01' : `${mes}-01`).lte('vencimento', `${mes}-${fim}`),
@@ -125,6 +127,16 @@ export default function Orcamento({ base, recarregarBase, irPara }: { base: Base
     return mapa
   }, [gastos])
 
+  // Média mensal do gasto do dia a dia (sem contas fixas) por categoria, nos meses anteriores com lançamento.
+  const mediaVar = useMemo(() => {
+    const meses = new Set(anteriores.map((g) => g.data.slice(0, 7)))
+    const soma: Record<string, number> = {}
+    for (const g of anteriores) { if (g.vencimento_id) continue; const k = g.categoria_id ?? 'sem'; soma[k] = (soma[k] ?? 0) + Number(g.valor) }
+    const n = meses.size || 1
+    return Object.fromEntries(Object.entries(soma).map(([k, v]) => [k, v / n])) as Record<string, number>
+  }, [anteriores])
+  const temHistorico = anteriores.length > 0
+  const inicioMes = mesAtual && diasCorridos <= 7
   // Histórico dos 3 meses anteriores, por mês e categoria. Só contam na média os meses que têm algum lançamento.
   const hist = useMemo(() => {
     const porMes: Record<string, Record<string, number>> = {}
@@ -157,8 +169,14 @@ export default function Orcamento({ base, recarregarBase, irPara }: { base: Base
       else variavel[k] = (variavel[k] ?? 0) + Number(g.valor)
     }
     for (const a of abertos) { const k = a.categoria_id ?? 'sem'; fixo[k] = (fixo[k] ?? 0) + Number(a.valor ?? 0) }
-    return (k: string) => projetar(variavel[k] ?? 0) + (fixo[k] ?? 0)
-  }, [gastos, abertos, mesAtual, diasCorridos, diasMes]) // eslint-disable-line react-hooks/exhaustive-deps
+    // Até o dia 7 o ritmo dos primeiros dias engana: o gasto do dia a dia é projetado pela média dos meses anteriores (quando há histórico).
+    return (k: string) => {
+      const v = variavel[k] ?? 0
+      const media = mediaVar[k]
+      const varProj = inicioMes && temHistorico ? Math.max(v, media ?? 0) : projetar(v)
+      return varProj + (fixo[k] ?? 0)
+    }
+  }, [gastos, abertos, mesAtual, diasCorridos, diasMes, mediaVar, inicioMes, temHistorico]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const grupos = base.grupos.map((g) => {
     const cats = base.categorias.filter((c) => c.grupo_id === g.id && c.tipo === 'despesa')
@@ -180,6 +198,10 @@ export default function Orcamento({ base, recarregarBase, irPara }: { base: Base
     ...base.categorias.filter((c) => c.tipo === 'despesa' && Number(c.limite ?? 0) > 0).map((c) => ({ id: c.id, nome: c.nome, tipo: 'categoria' as const, proj: projCat(c.id), meta: Number(c.limite), risco: risco(projCat(c.id), Number(c.limite)) })).filter((c) => c.risco > 0.9),
   ].sort((a, b) => b.risco - a.risco)
 
+  const chipsAtencao = atencao.slice(0, 2).map((a) => ({
+    id: a.tipo + a.id, classe: cor(a.proj, a.meta),
+    texto: a.proj > a.meta ? `${a.nome} acima da meta` : `${a.nome} perto da meta`,
+  }))
   // Reajuste para fechar o mês: o que falta nos grupos estourados sai da folga dos que vão sobrar.
   const LIBERDADE = (nome: string) => /liberdade/i.test(nome)
   const deficits = grupos.filter((g) => g.meta > 0 && g.projecao > g.meta).map((g) => ({ id: g.id, falta: r2(g.projecao - g.meta) }))
@@ -223,7 +245,7 @@ export default function Orcamento({ base, recarregarBase, irPara }: { base: Base
     { id: 'metas', titulo: 'Categorias e metas', texto: 'As metas de cada despesa do mês.', feito: base.categorias.some((c) => Number(c.limite ?? 0) > 0), acao: 'Definir metas', ir: () => { setEditando(true); document.querySelector('.grupos')?.scrollIntoView({ behavior: 'smooth' }) } },
     { id: 'renda', titulo: 'Renda dos dois', texto: 'Salário do dia 15 e do último dia, de cada um. É a base de todas as metas.', feito: renda > 0, acao: 'Cadastrar a renda', ir: () => irPara?.('contas', 'renda') },
     { id: 'bancos', titulo: 'Bancos e cartões', texto: 'Onde o dinheiro entra e sai, com o dia de fechamento de cada cartão.', feito: base.contas.length > 0, acao: 'Cadastrar bancos', ir: () => irPara?.('contas', 'bancos') },
-    { id: 'fixas', titulo: 'Contas fixas', texto: 'Luz, água, internet: o app lembra o vencimento e cobra o comprovante.', feito: (nFixas ?? 0) > 0, acao: 'Cadastrar contas fixas', ir: () => irPara?.('contas', 'pagar') },
+    { id: 'fixas', titulo: 'Contas fixas', texto: 'Luz, água, internet: o app lembra o vencimento e cobra o comprovante.', feito: (nFixas ?? 0) > 0, acao: 'Cadastrar contas fixas', ir: () => irPara?.('contas', 'fixas') },
   ]
   const passosFeitos = passos.filter((p) => p.feito).length
   const proximoPasso = passos.find((p) => !p.feito)
@@ -297,11 +319,19 @@ export default function Orcamento({ base, recarregarBase, irPara }: { base: Base
         <button className="sec" onClick={() => mudarMes(1)} aria-label="Próximo mês">›</button>
       </div>
 
-      {passosVisiveis && (
+      {passosVisiveis && !passosAbertos && proximoPasso && (
+        <div className="passo-linha">
+          <button className="passo-abrir" onClick={proximoPasso.ir}>
+            <span className="passo-cont" aria-hidden>{passosFeitos}/{passos.length}</span>
+            <span className="item-txt"><strong>Próximo passo: {proximoPasso.acao.toLowerCase()}</strong><small className="mut">Primeiros passos · toque para continuar</small></span>
+            <span aria-hidden className="seta">›</span>
+          </button>
+          <button className="link" onClick={() => setPassosAbertos(true)}>Ver todos</button>
+        </div>
+      )}
+      {passosVisiveis && passosAbertos && (
         <div className="cartao passos">
-          <div className="cab"><span className="rotulo-verde">Primeiros passos · {passosFeitos} de {passos.length}</span><button className="link" onClick={pularPassos}>Pular</button></div>
-          <h2>{passosFeitos === passos.length - 1 ? 'Falta 1 passo' : `Faltam ${passos.length - passosFeitos} passos`} para o Painel fazer as contas por vocês</h2>
-          <div className="pm-barra" role="img" aria-label={`${passosFeitos} de ${passos.length} passos feitos`}><span style={{ width: `${(passosFeitos / passos.length) * 100}%` }} /></div>
+          <div className="cab"><span className="rotulo-verde">Primeiros passos · {passosFeitos} de {passos.length}</span><span className="linha"><button className="link" onClick={() => setPassosAbertos(false)}>Recolher</button><button className="link" onClick={pularPassos}>Pular</button></span></div>
           <ul className="lista-passos">
             {passos.map((p) => (
               <li key={p.id} className={p.feito ? 'feito' : p.id === proximoPasso?.id ? 'atual' : ''}>
@@ -321,20 +351,24 @@ export default function Orcamento({ base, recarregarBase, irPara }: { base: Base
           : <strong className="livre mut">—</strong>}
         <p className="mut sm">
           {renda === 0 ? 'Cadastre a renda para o Painel calcular quanto ainda dá para gastar.'
+            : mesAtual && inicioMes && temHistorico ? `Já contando as contas fixas. Até o dia 7, o gasto do dia a dia é estimado pela média dos meses anteriores, porque o ritmo dos primeiros dias engana.`
             : mesAtual ? `Já contando as contas fixas que ainda vão vencer. No ritmo de hoje, o mês fecha usando ${Math.round((totalProj / renda) * 100)}% da renda.`
             : `Gasto do mês: ${Math.round((totalGasto / renda) * 100)}% da renda.`}
         </p>
+        {(chipsAtencao.length > 0 || reembolsosPend > 0 || temAjuste) && (
+          <div className="chips">
+            {chipsAtencao.map((c) => (
+              <button key={c.id} className={`chip ${c.classe}`} onClick={() => setVerAtencao(!verAtencao)} aria-expanded={verAtencao}>{c.texto}</button>
+            ))}
+            {atencao.length > chipsAtencao.length && <button className="chip" onClick={() => setVerAtencao(!verAtencao)}>+{atencao.length - chipsAtencao.length}</button>}
+            {temAjuste && !atencao.length && <button className="chip" onClick={() => setVerAtencao(!verAtencao)}>Reajuste ativo</button>}
+            {reembolsosPend > 0 && <button className="chip amarelo" onClick={() => irPara?.('mais', 'reembolsos')}>{reembolsosPend} reembolso{reembolsosPend > 1 ? 's' : ''} pendente{reembolsosPend > 1 ? 's' : ''}</button>}
+          </div>
+        )}
         <p className="detalhes sm">Renda {brl(renda)} · gasto até agora {brl(totalGasto)}{mesAtual ? ` · projeção ${brl(totalProj)}` : ''}</p>
       </div>
 
-      {reembolsosPend > 0 && (
-        <button className="atalho" onClick={() => irPara?.('mais', 'reembolsos')}>
-          <span><strong>{reembolsosPend} reembolso{reembolsosPend > 1 ? 's' : ''} pendente{reembolsosPend > 1 ? 's' : ''}</strong><small className="mut">O custo só sai da conta quando estiver reembolsado.</small></span>
-          <span aria-hidden>›</span>
-        </button>
-      )}
-
-      {renda > 0 && (atencao.length > 0 || temAjuste) && (
+      {(verAtencao || reajuste) && (atencao.length > 0 || temAjuste) && (
         <div className="cartao atencao">
           <h2>{atencao.length ? 'Pedem atenção' : 'Orçamento do mês'}</h2>
           {atencao.length > 0 && (

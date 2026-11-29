@@ -113,6 +113,19 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome, meuId }: { ba
   const [receitaId, setReceitaId] = useState('')
   const ultimaSugestao = useRef<SugestaoIa | null>(null)
   const temVoz = !!construtorVoz()
+  // Dicas de primeiro uso: uma de cada vez, somem quando a pessoa usa o recurso ou fecha a dica.
+  const [dicasVistas, setDicasVistas] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem('assessor-dicas') ?? '[]') } catch { return [] } })
+  const marcarDica = (id: string) => setDicasVistas((v) => {
+    if (v.includes(id)) return v
+    const n = [...v, id]
+    try { localStorage.setItem('assessor-dicas', JSON.stringify(n)) } catch { /* sem armazenamento */ }
+    return n
+  })
+  const dicaUso = [
+    { id: 'anexar', texto: 'Toque no clipe para mandar print, foto, PDF ou holerite.' },
+    ...(temVoz ? [{ id: 'audio', texto: 'Segure o microfone para gravar um áudio. Solte para enviar, arraste para o lado para cancelar.' }] : []),
+    { id: 'conversa', texto: `Toque em ${nomeOutro} para conversar sem lançar nada.` },
+  ].find((d) => !dicasVistas.includes(d.id))
 
   // ---------- conversa no banco: carrega, recebe em tempo real e grava em ordem
   function aplicar(rows: Linha[]) {
@@ -210,6 +223,7 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome, meuId }: { ba
   // ---------- áudio estilo WhatsApp: segure para gravar, solte para enviar, deslize para a esquerda para cancelar
   function iniciarGravacao(e: React.PointerEvent<HTMLButtonElement>) {
     e.preventDefault()
+    marcarDica('audio')
     e.currentTarget.setPointerCapture(e.pointerId)
     inicioToque.current = { x: e.clientX, t: Date.now() }
     setArraste(0); setDica(''); setMenu(false)
@@ -738,7 +752,7 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome, meuId }: { ba
             <button type="submit" className="sec">Buscar</button>
             <button type="button" className="link" onClick={() => { setBuscando(false); setAchados(null); setTermo('') }}>Fechar</button>
           </form>
-        ) : <button type="button" className="link" onClick={() => setBuscando(true)}>🔍 Buscar na conversa</button>}
+        ) : <button type="button" className="link" onClick={() => setBuscando(true)}><Icone nome="busca" tamanho={16} /> Buscar na conversa</button>}
         {achados && (
           <ul className="busca-res">
             {!achados.length && <li className="mut sm">Nada encontrado.</li>}
@@ -796,7 +810,7 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome, meuId }: { ba
           <button type="button" role="radio" aria-checked={modo === 'assessor'} className={modo === 'assessor' ? 'on' : ''} onClick={() => setModo('assessor')}>
             <span className="avatar assessor-av" aria-hidden><Icone nome="assessor" tamanho={16} /></span>Assessor
           </button>
-          <button type="button" role="radio" aria-checked={modo === 'conversa'} className={modo === 'conversa' ? 'on' : ''} onClick={() => { setModo('conversa'); setMenu(false) }}>
+          <button type="button" role="radio" aria-checked={modo === 'conversa'} className={modo === 'conversa' ? 'on' : ''} onClick={() => { setModo('conversa'); setMenu(false); marcarDica('conversa') }}>
             <span className="avatar" aria-hidden>{outros[0]?.nome?.[0]?.toUpperCase() ?? <Icone nome="balao" tamanho={14} />}</span>{nomeOutro}
           </button>
         </div>
@@ -819,6 +833,9 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome, meuId }: { ba
             <button type="button" className="link" onClick={() => escolher(null)} aria-label="Tirar anexo">✕</button>
           </div>
         )}
+        {dicaUso && !gravando && !menu && (
+          <p className="dica-uso sm" role="note"><span>{dicaUso.texto}</span><button type="button" aria-label="Fechar dica" onClick={() => marcarDica(dicaUso.id)}>✕</button></p>
+        )}
         {modo === 'conversa' && <p className="aviso-conversa sm">Falando com {nomeOutro}. Para lançar algo daqui, toque na mensagem e em "Lançar isto".</p>}
         {dica && <p className="dica sm" role="status">{dica}</p>}
 
@@ -832,7 +849,7 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome, meuId }: { ba
             </div>
           ) : (
             <>
-              <button type="button" className="clipe" onClick={() => setMenu((v) => !v)} aria-label="Anexar" aria-expanded={menu}>
+              <button type="button" className="clipe" onClick={() => { setMenu((v) => !v); marcarDica('anexar') }} aria-label="Anexar" aria-expanded={menu}>
                 <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21 12.5 12.6 21a5.5 5.5 0 0 1-7.8-7.8l8.9-8.9a3.7 3.7 0 0 1 5.2 5.2l-8.9 8.9a1.8 1.8 0 0 1-2.6-2.6L16 7.4" /></svg>
               </button>
               <textarea rows={1} value={texto} onChange={(e) => setTexto(e.target.value)} placeholder={modo === 'conversa' ? `Mensagem para ${nomeOutro}` : 'Mensagem para o Assessor'} aria-label="Mensagem"

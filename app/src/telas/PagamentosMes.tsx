@@ -15,12 +15,12 @@ type Informar = { categoria_id: string; nome: string; valor: string; vencimento:
 const mesNome = (iso: string) => MESES[Number(iso.slice(5, 7)) - 1].toLowerCase()
 
 // Visão do mês: tudo o que vence no mês (contas e faturas de cartão), o que já foi pago e o que falta.
-export default function PagamentosMes({ base, onVerCartoes }: { base: Base; onVerCartoes?: () => void }) {
+export default function PagamentosMes({ base, onVerCartoes, abrirFixas }: { base: Base; onVerCartoes?: () => void; abrirFixas?: boolean }) {
   const [mes, setMes] = useState(() => hoje().slice(0, 7))
   const [itens, setItens] = useState<Item[]>([])
   const [filtro, setFiltro] = useState<'mes' | 'atrasadas' | 'pagas'>('mes')
   const [fixas, setFixas] = useState<FixaResumo[]>([])
-  const [verFerramentas, setVerFerramentas] = useState(false)
+  const [verFerramentas, setVerFerramentas] = useState(!!abrirFixas)
   const [proximos, setProximos] = useState<Item[]>([])
   const [informar, setInformar] = useState<Informar | null>(null)
   const [erro, setErro] = useState('')
@@ -170,11 +170,11 @@ export default function PagamentosMes({ base, onVerCartoes }: { base: Base; onVe
               : `${i.atraso ? 'atrasada · ' : i.tipo === 'fatura' ? 'cartão · ' : ''}${quando(i)}${chegou ? ' · conta do mês que vem' : ''}`}
           </small></span>
           {i.tipo === 'fixo'
-            ? <button className="link forte" onClick={() => abrirInformar(i)}>Informar</button>
+            ? <button className="btn-acao leve" onClick={() => abrirInformar(i)}>Informar</button>
             : <span className="pm-valor">{i.valor != null ? brl(i.valor) : '—'}</span>}
         </div>
         {i.venc && <div className="pm-acoes"><AcoesVenc v={i.venc} fixa={fixaDe(i.venc)} base={base} onMudou={carregar} /></div>}
-        {i.tipo === 'fatura' && !i.pago && onVerCartoes && <div className="pm-acoes"><button className="link forte" onClick={onVerCartoes}>Ver fatura</button></div>}
+        {i.tipo === 'fatura' && !i.pago && onVerCartoes && <div className="pm-acoes"><div className="venc-linha"><span className="forma-info sm"><span className="etq">Cartão</span></span><button className="btn-acao leve" onClick={onVerCartoes}>Ver fatura</button></div></div>}
       </>}
     </li>
   )
@@ -194,10 +194,10 @@ export default function PagamentosMes({ base, onVerCartoes }: { base: Base; onVe
         </div>
         <div className="pm-barra" role="img" aria-label={`${pct}% das contas pagas`}><span style={{ width: `${pct}%` }} /></div>
       </>}
-      <div className="filtros" role="tablist" aria-label="Filtrar contas">
-        <button role="tab" aria-selected={filtro === 'mes'} className={filtro === 'mes' ? 'on' : ''} onClick={() => setFiltro('mes')}>Este mês · {abertas.length}</button>
-        <button role="tab" aria-selected={filtro === 'atrasadas'} className={`${filtro === 'atrasadas' ? 'on' : ''}${atrasadas.length ? ' alerta-f' : ''}`} onClick={() => setFiltro('atrasadas')}>Atrasadas · {atrasadas.length}</button>
-        <button role="tab" aria-selected={filtro === 'pagas'} className={filtro === 'pagas' ? 'on' : ''} onClick={() => setFiltro('pagas')}>Pagas · {pagas.length}</button>
+      <div className="filtros" role="group" aria-label="Filtrar contas">
+        <button aria-pressed={filtro === 'mes'} className={filtro === 'mes' ? 'on' : ''} onClick={() => setFiltro('mes')}>Este mês · {abertas.length}</button>
+        <button aria-pressed={filtro === 'atrasadas'} className={`${filtro === 'atrasadas' ? 'on' : ''}${atrasadas.length ? ' alerta-f' : ''}`} onClick={() => setFiltro('atrasadas')}>Atrasadas · {atrasadas.length}</button>
+        <button aria-pressed={filtro === 'pagas'} className={filtro === 'pagas' ? 'on' : ''} onClick={() => setFiltro('pagas')}>Pagas · {pagas.length}</button>
       </div>
       {filtro === 'mes' && semInfo > 0 && <p className="mut sm">{semInfo} custo{semInfo > 1 ? 's' : ''} fixo{semInfo > 1 ? 's' : ''} ainda sem valor e vencimento. Toque em "Informar" quando souber.</p>}
       <ul className="pm-lista">
@@ -210,7 +210,7 @@ export default function PagamentosMes({ base, onVerCartoes }: { base: Base; onVe
       </>}
       <div className="sub">
         <button className="link" onClick={() => setVerFerramentas(!verFerramentas)} aria-expanded={verFerramentas}>{verFerramentas ? 'Fechar' : 'Conta avulsa, contas fixas e boletos por e-mail'}</button>
-        {verFerramentas && <Vencimentos base={base} onMudou={carregar} />}
+        {verFerramentas && <Vencimentos base={base} onMudou={carregar} novaFixa={abrirFixas} />}
       </div>
     </div>
   )

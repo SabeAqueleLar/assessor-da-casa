@@ -20,12 +20,12 @@ const vazioReceita = {
 const DIAS_PADRAO: Record<number, string[]> = { 1: ['31'], 2: ['15', '31'], 3: ['10', '20', '31'], 4: ['7', '15', '22', '31'] }
 const nomeDia = (d: string | number) => (String(d) === '31' ? 'último dia' : `dia ${d}`)
 
-export type SubContas = 'pagar' | 'cartoes' | 'bancos' | 'renda'
+export type SubContas = 'pagar' | 'cartoes' | 'bancos' | 'renda' | 'fixas'
 const SUBS: { id: SubContas; nome: string }[] = [{ id: 'pagar', nome: 'A pagar' }, { id: 'cartoes', nome: 'Cartões' }, { id: 'bancos', nome: 'Bancos' }, { id: 'renda', nome: 'Renda' }]
 
 export default function Contas({ base, recarregarBase, inicial }: { base: Base; recarregarBase: () => void; inicial?: SubContas }) {
-  const [sub, setSub] = useState<SubContas>(inicial ?? 'pagar')
-  useEffect(() => { if (inicial) setSub(inicial) }, [inicial])
+  const [sub, setSub] = useState<SubContas>(inicial === 'fixas' ? 'pagar' : inicial ?? 'pagar')
+  useEffect(() => { if (inicial) setSub(inicial === 'fixas' ? 'pagar' : inicial) }, [inicial])
   const [movs, setMovs] = useState<Mov[]>([])
   const [receitas, setReceitas] = useState<Receita[]>([])
   const [formConta, setFormConta] = useState<typeof vazioConta | null>(null)
@@ -138,10 +138,10 @@ export default function Contas({ base, recarregarBase, inicial }: { base: Base; 
 
   return (
     <section className="pilha">
-      <div className="subabas" role="tablist" aria-label="Seções de Contas">
-        {SUBS.map((x) => <button key={x.id} role="tab" aria-selected={sub === x.id} className={sub === x.id ? 'on' : ''} onClick={() => setSub(x.id)}>{x.nome}</button>)}
+      <div className="subabas" role="group" aria-label="Seções de Contas">
+        {SUBS.map((x) => <button key={x.id} aria-pressed={sub === x.id} className={sub === x.id ? 'on' : ''} onClick={() => setSub(x.id)}>{x.nome}</button>)}
       </div>
-      {sub === 'pagar' && <PagamentosMes base={base} onVerCartoes={() => setSub('cartoes')} />}
+      {sub === 'pagar' && <PagamentosMes base={base} onVerCartoes={() => setSub('cartoes')} abrirFixas={inicial === 'fixas'} />}
 
       {sub === 'bancos' && <div className="cartao">
         <div className="cab"><h2>Contas bancárias</h2>

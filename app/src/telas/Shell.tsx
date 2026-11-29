@@ -54,11 +54,26 @@ export default function Shell({ sessao, onBloquear }: { sessao: Session; onBloqu
     if (window.location.search) window.history.replaceState(null, '', '/')
   }, [])
 
+  // Cabeçalho some ao rolar para baixo e volta ao rolar para cima (sobra mais espaço para as listas).
+  const [topoOculto, setTopoOculto] = useState(false)
+  useEffect(() => {
+    let ultimo = window.scrollY
+    const rolar = () => {
+      const y = window.scrollY
+      if (Math.abs(y - ultimo) < 8) return
+      setTopoOculto(y > ultimo && y > 80)
+      ultimo = y
+    }
+    window.addEventListener('scroll', rolar, { passive: true })
+    return () => window.removeEventListener('scroll', rolar)
+  }, [])
+  useEffect(() => setTopoOculto(false), [aba])
+
   const nome = base?.membros.find((m) => m.user_id === sessao.user.id)?.nome ?? ''
   const semAcesso = base && !base.membros.some((m) => m.user_id === sessao.user.id)
 
   return (
-    <div className="shell">
+    <div className={`shell${topoOculto && aba !== 'lancar' ? ' topo-oculto' : ''}`}>
       <header className="topo">
         <div className="ola">
           <img src="/icon-192.png" alt="" width={38} height={38} />
@@ -92,7 +107,7 @@ export default function Shell({ sessao, onBloquear }: { sessao: Session; onBloqu
           <button key={a.id} className={a.id === aba ? 'ativa' : ''} onClick={() => { setSubContas(undefined); setSecaoMais(undefined); setAba(a.id) }} aria-current={a.id === aba ? 'page' : undefined}>{a.icone}<span>{a.nome}</span></button>
         ))}
       </nav>
-      <Toast />
+      <Toast topo={aba === 'lancar'} />
     </div>
   )
 }

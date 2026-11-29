@@ -20,6 +20,7 @@ export default function AcoesVenc({ v, fixa, base, onMudou }: { v: Venc; fixa?: 
   const [erro, setErro] = useState('')
   const [ocupado, setOcupado] = useState(false)
   const [copiado, setCopiado] = useState('')
+  const [menu, setMenu] = useState(false)
 
   async function copiar(texto: string, qual: string) {
     try { await navigator.clipboard.writeText(texto); setCopiado(qual); setTimeout(() => setCopiado(''), 2000) } catch { /* sem permissão */ }
@@ -105,25 +106,55 @@ export default function AcoesVenc({ v, fixa, base, onMudou }: { v: Venc; fixa?: 
     </div>
   )
 
+  const iniciarPagamento = () => { setErro(''); setMenu(false); setPagando({ valor: v.valor != null ? String(v.valor).replace('.', ',') : '', data: hj, forma: forma || 'boleto', conta_id: fixa?.conta_id ?? base.contas[0]?.id ?? '', cartao_id: base.cartoes[0]?.id ?? '', arquivo: null }) }
+  const iniciarEdicao = () => { setErro(''); setMenu(false); setEdit({ valor: v.valor != null ? String(v.valor).replace('.', ',') : '', linha: v.linha_digitavel ?? '', arquivo: null, categoria_id: v.categoria_id ?? '', vencimento: v.vencimento, forma: forma || 'boleto', pixChave: pix, beneficiario: quem }) }
+  // O que copiar para pagar: chave Pix, Pix copia e cola ou código de barras.
+  const copia = v.status !== 'aberta' ? null
+    : forma === 'pix' && pix ? { texto: pix, rotulo: 'Copiar chave Pix', ok: 'Chave copiada' }
+    : v.pix_copia_cola ? { texto: v.pix_copia_cola, rotulo: 'Copiar Pix copia e cola', ok: 'Pix copiado' }
+    : v.linha_digitavel ? { texto: v.linha_digitavel, rotulo: 'Copiar código de barras', ok: 'Código copiado' } : null
+  const extras: { rotulo: string; fazer: () => void }[] = [
+    ...(v.status === 'aberta' ? [{ rotulo: 'Editar conta', fazer: iniciarEdicao }] : []),
+    ...(v.status === 'aberta' && v.linha_digitavel && copia?.texto !== v.linha_digitavel ? [{ rotulo: 'Copiar código de barras', fazer: () => copiar(v.linha_digitavel!, 'linha') }] : []),
+    ...(v.status === 'aberta' && v.pix_copia_cola && copia?.texto !== v.pix_copia_cola ? [{ rotulo: 'Copiar Pix copia e cola', fazer: () => copiar(v.pix_copia_cola!, 'pixcc') }] : []),
+    ...(v.boleto_path ? [{ rotulo: 'Ver boleto', fazer: () => abrir(v.boleto_path!) }] : []),
+    ...(v.comprovante_path && v.status === 'aberta' ? [{ rotulo: 'Ver comprovante', fazer: () => abrir(v.comprovante_path!) }] : []),
+  ]
+
   return (
     <>
-      {v.status === 'aberta' && (forma || v.alerta) && (
-        <p className="forma-info sm">
+      {v.status === 'aberta' && forma === 'pix' && pix && <p className="chave-linha sm">{quem ? <strong>{quem}</strong> : null}{quem ? ' · ' : ''}{pix}{tipoChavePix(pix) ? <span className="mut"> ({tipoChavePix(pix)})</span> : null}</p>}
+      {v.status === 'aberta' && forma === 'dinheiro' && quem && <p className="chave-linha sm">Pagar para <strong>{quem}</strong></p>}
+      <div className="venc-linha">
+        <span className="forma-info sm">
           {forma && <span className={`etq etq-${forma}`}>{nomeForma(forma)}</span>}
-          {forma === 'pix' && pix && <span className="chave">{quem ? `${quem} · ` : ''}{pix}{tipoChavePix(pix) ? <span className="mut"> ({tipoChavePix(pix)})</span> : null}</span>}
-          {forma === 'dinheiro' && quem && <span className="chave">para {quem}</span>}
-        </p>
-      )}
-      {v.alerta && v.status === 'aberta' && <p className="erro sm">{v.alerta}</p>}
-      <div className="linha acoes-item">
-        {v.status === 'aberta' && <button className="link forte" onClick={() => { setErro(''); setPagando({ valor: v.valor != null ? String(v.valor).replace('.', ',') : '', data: hj, forma: forma || 'boleto', conta_id: fixa?.conta_id ?? base.contas[0]?.id ?? '', cartao_id: base.cartoes[0]?.id ?? '', arquivo: null }) }}>Paguei</button>}
-        {v.status === 'aberta' && <button className="link" onClick={() => { setErro(''); setEdit({ valor: v.valor != null ? String(v.valor).replace('.', ',') : '', linha: v.linha_digitavel ?? '', arquivo: null, categoria_id: v.categoria_id ?? '', vencimento: v.vencimento, forma: forma || 'boleto', pixChave: pix, beneficiario: quem }) }}>Editar</button>}
-        {v.status === 'aberta' && forma === 'pix' && pix && <button className="link" onClick={() => copiar(pix, 'chave')}>{copiado === 'chave' ? 'Copiada' : 'Copiar chave Pix'}</button>}
-        {v.status === 'aberta' && v.linha_digitavel && <button className="link" onClick={() => copiar(v.linha_digitavel!, 'linha')}>{copiado === 'linha' ? 'Copiado' : 'Copiar código'}</button>}
-        {v.status === 'aberta' && v.pix_copia_cola && <button className="link" onClick={() => copiar(v.pix_copia_cola!, 'pixcc')}>{copiado === 'pixcc' ? 'Copiado' : 'Copiar Pix'}</button>}
-        {v.boleto_path && <button className="link" onClick={() => abrir(v.boleto_path!)}>Ver boleto</button>}
-        {v.comprovante_path && <button className="link" onClick={() => abrir(v.comprovante_path!)}>Ver comprovante</button>}
+        </span>
+        <span className="venc-botoes">
+          {copia && (
+            <button type="button" className="icone-acao" onClick={() => copiar(copia.texto, 'principal')} aria-label={copia.rotulo} title={copia.rotulo}>
+              {copiado === 'principal'
+                ? <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg>
+                : <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2" /><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" /></svg>}
+            </button>
+          )}
+          {v.status === 'aberta'
+            ? <button type="button" className="btn-acao" onClick={iniciarPagamento}>Paguei</button>
+            : v.comprovante_path ? <button type="button" className="btn-acao leve" onClick={() => abrir(v.comprovante_path!)}>Comprovante</button> : null}
+          {extras.length > 0 && (
+            <button type="button" className="icone-acao" onClick={() => setMenu(!menu)} aria-label="Mais ações" aria-expanded={menu}>
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="12" cy="19" r="1.8" /></svg>
+            </button>
+          )}
+        </span>
       </div>
+      {copiado && copia && copiado === 'principal' && <p className="ok sm">{copia.ok}</p>}
+      {(copiado === 'linha' || copiado === 'pixcc') && <p className="ok sm">Copiado</p>}
+      {v.alerta && v.status === 'aberta' && <p className="erro sm">{v.alerta}</p>}
+      {menu && (
+        <div className="menu-acoes" role="menu">
+          {extras.map((x) => <button key={x.rotulo} type="button" role="menuitem" onClick={() => { x.fazer(); setMenu(false) }}>{x.rotulo}</button>)}
+        </div>
+      )}
     </>
   )
 }

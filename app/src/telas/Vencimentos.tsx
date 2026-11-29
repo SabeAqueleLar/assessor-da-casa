@@ -39,10 +39,10 @@ export function situacaoVenc(v: Venc, hj = hoje()) {
   return { rotulo: `Vence ${fmtData(v.vencimento)}`, classe: 'mut' }
 }
 
-export default function Vencimentos({ base, onMudou }: { base: Base; onMudou: () => void }) {
+export default function Vencimentos({ base, onMudou, novaFixa }: { base: Base; onMudou: () => void; novaFixa?: boolean }) {
   const [fixas, setFixas] = useState<Fixa[]>([])
-  const [verFixas, setVerFixas] = useState(false)
-  const [formFixa, setFormFixa] = useState<typeof vazioFixa | null>(null)
+  const [verFixas, setVerFixas] = useState(!!novaFixa)
+  const [formFixa, setFormFixa] = useState<typeof vazioFixa | null>(novaFixa ? { ...vazioFixa } : null)
   const [avulso, setAvulso] = useState<typeof vazioAvulso & { arquivo: File | null; pago?: boolean | null } | null>(null)
   const [msgEmail, setMsgEmail] = useState('')
   const [buscando, setBuscando] = useState(false)
