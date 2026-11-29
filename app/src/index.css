@@ -335,3 +335,7 @@ input[type=checkbox] { accent-color: var(--green); width: 20px; height: 20px; mi
 /* ---------- arquivo */
 .arquivo-meses { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; }
 .arquivo-mes { width: 100%; display: flex; justify-content: space-between; align-items: center; min-height: 48px; padding: 0 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--fill); color: var(--ink); font: inherit; font-weight: 600; }
+.pm-lista li.sem-info { border-left-style: dashed; }
+.pm-lista li.sem-info .pm-nome small { font-style: italic; }
+.pm-lista li .link { padding: 0; white-space: nowrap; }
+.pm-informar { flex: 1; display: grid; gap: 8px; }
