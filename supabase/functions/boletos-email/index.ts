@@ -193,8 +193,12 @@ export const pareceHolerite = (t: string) => /holerite|contra-?cheque|demonstrat
 const numBr = (t: string) => Number(t.replace(/\./g, '').replace(',', '.'))
 // Valor líquido: procura "líquido" perto de um valor; fica com o último (o total costuma vir no fim).
 export function acharLiquido(t: string): number | null {
-  const ms = [...t.matchAll(/l[ií]quido(?:\s+a\s+receber|\s+a\s+pagar|\s+do\s+m[eê]s)?[^\d\n]{0,40}(?:\n[^\d\n]{0,40})?([\d]{1,3}(?:\.\d{3})*,\d{2})/gi)]
-  const v = ms.map((m) => numBr(m[1])).filter((n) => n > 0)
+  const VAL = '(\\d{1,3}(?:\\.\\d{3})*,\\d{2})'
+  // Valor depois do rótulo ("Líquido a receber: 2.356,40")...
+  const depois = [...t.matchAll(new RegExp(`l[ií]quido(?:\\s+a\\s+receber|\\s+a\\s+pagar|\\s+do\\s+m[eê]s)?[^\\d\\n]{0,40}(?:\\n[^\\d\\n]{0,40})?${VAL}`, 'gi'))]
+  // ...ou antes dele, colado ou na mesma linha ("2.356,40Total Líquido", comum em PDFs de folha).
+  const antes = [...t.matchAll(new RegExp(`${VAL}[ \\t]*(?:total\\s+)?l[ií]quido`, 'gi'))]
+  const v = [...depois, ...antes].map((m) => numBr(m[1])).filter((n) => n > 0)
   return v.length ? v[v.length - 1] : null
 }
 // Mês de referência: "Referência: 11/2026", "Competência 11/2026", "Novembro/2026", "novembro de 2026".
