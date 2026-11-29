@@ -53,10 +53,10 @@ export default function Pin({ email, onOk }: { email: string; onOk: () => void }
   function tecla(t: string) {
     if (ocupado) return
     if (t === '⌫') { setPin((p) => p.slice(0, -1)); return }
-    if (t === 'OK') { if (pin.length >= 4) concluir(pin); return }
-    const novo = (pin + t).slice(0, 6)
+    // PIN de 4 dígitos: confere sozinho ao digitar o quarto, sem botão OK.
+    const novo = (pin + t).slice(0, 4)
     setPin(novo)
-    if (novo.length === 6) concluir(novo)
+    if (novo.length === 4) concluir(novo)
   }
 
   async function reconfirmarSenha(e: React.FormEvent) {
@@ -68,7 +68,7 @@ export default function Pin({ email, onOk }: { email: string; onOk: () => void }
     setPin(''); setEtapa('criar')
   }
 
-  const titulo = { carregando: '', verificar: 'Digite seu PIN', criar: 'Crie um PIN de 4 a 6 dígitos', confirmar: 'Repita o PIN', senha: 'Confirme sua senha' }[etapa]
+  const titulo = { carregando: '', verificar: 'Digite seu PIN', criar: 'Crie um PIN de 4 dígitos', confirmar: 'Repita o PIN', senha: 'Confirme sua senha' }[etapa]
 
   return (
     <main className="tela-centro">
@@ -84,13 +84,13 @@ export default function Pin({ email, onOk }: { email: string; onOk: () => void }
         ) : etapa === 'carregando' ? <p className="mut">Carregando…</p> : (
           <>
             <div className="pontos" aria-label={`${pin.length} dígitos`}>
-              {Array.from({ length: 6 }, (_, i) => <span key={i} className={i < pin.length ? 'cheio' : ''} />)}
+              {Array.from({ length: 4 }, (_, i) => <span key={i} className={i < pin.length ? 'cheio' : ''} />)}
             </div>
             {erro && <p className="erro" role="alert">{erro}</p>}
             <div className="teclado">
-              {['1','2','3','4','5','6','7','8','9','⌫','0','OK'].map((t) => (
-                <button key={t} onClick={() => tecla(t)} disabled={ocupado || (t === 'OK' && pin.length < 4)} aria-label={t === '⌫' ? 'Apagar' : t}>{t}</button>
-              ))}
+              {['1','2','3','4','5','6','7','8','9','','0','⌫'].map((t, i) => t
+                ? <button key={t} onClick={() => tecla(t)} disabled={ocupado} aria-label={t === '⌫' ? 'Apagar' : t}>{t}</button>
+                : <span key={`vazio-${i}`} aria-hidden="true" />)}
             </div>
             <div className="links">
               {etapa === 'verificar' && <button className="link" onClick={() => { setErro(''); setEtapa('senha') }}>Esqueci o PIN</button>}
