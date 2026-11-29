@@ -294,3 +294,18 @@ input[type=checkbox] { accent-color: var(--green); width: 20px; height: 20px; mi
 .composer .anexado { background: var(--card); }
 .composer .anexado img { width: 44px; height: 44px; object-fit: cover; border-radius: 8px; }
 .dica { margin: 0; color: var(--mut); text-align: center; }
+
+/* ---------- lançamento dentro do chat (chips editáveis) */
+.bolha.com-lanc { max-width: 94%; padding: 10px; }
+.lanc-chat { display: grid; gap: 8px; }
+.lanc-chat .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { position: relative; display: inline-flex; align-items: center; gap: 4px; min-height: 36px; padding: 0 12px; border-radius: 18px; border: 1px solid var(--line); background: var(--fill); color: var(--ink); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+.chip .seta { color: var(--mut); font-size: 11px; }
+.chip select, .chip input[type=date] { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; border: 0; font-size: 16px; }
+.chip.alerta { border-color: #f5b83d; background: rgba(245,184,61,.12); }
+.chip:disabled, .lanc-chat.desfeito .chip { opacity: .5; }
+.lanc-chat.desfeito .chips { text-decoration: line-through; }
+.chip-campo { min-height: 36px; max-width: 170px; padding: 0 12px; border-radius: 18px; border: 1px solid var(--green); background: var(--bg); color: var(--ink); font: inherit; font-size: 16px; }
+.lanc-rodape { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.lanc-rodape .link { padding: 0; }
+.bolha-botoes { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
