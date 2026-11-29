@@ -82,13 +82,17 @@ export default function Pin({ email, uid, onOk: liberar }: { email: string; uid:
     }
   }
 
+  // O valor digitado fica numa ref: toques rápidos em sequência não se perdem esperando a tela redesenhar.
+  const pinRef = useRef('')
+  useEffect(() => { pinRef.current = pin }, [pin])
   function tecla(t: string) {
-    if (ocupado) return
-    if (t === '⌫') { setPin((p) => p.slice(0, -1)); return }
+    if (ocupado || pinRef.current.length >= 4) return
+    try { navigator.vibrate?.(8) } catch { /* sem vibração */ }
+    if (t === '⌫') { pinRef.current = pinRef.current.slice(0, -1); setPin(pinRef.current); return }
     // PIN de 4 dígitos: confere sozinho ao digitar o quarto, sem botão OK.
-    const novo = (pin + t).slice(0, 4)
-    setPin(novo)
-    if (novo.length === 4) concluir(novo)
+    pinRef.current = pinRef.current + t
+    setPin(pinRef.current)
+    if (pinRef.current.length === 4) concluir(pinRef.current)
   }
 
   async function reconfirmarSenha(e: React.FormEvent) {
@@ -128,13 +132,23 @@ export default function Pin({ email, uid, onOk: liberar }: { email: string; uid:
             {erro && <p className="erro" role="alert">{erro}</p>}
             <div className="teclado">
               {['1','2','3','4','5','6','7','8','9','','0','⌫'].map((t, i) => t
-                ? <button key={t} onClick={() => tecla(t)} disabled={ocupado} aria-label={t === '⌫' ? 'Apagar' : t}>{t}</button>
+                ? <button key={t} type="button" disabled={ocupado} aria-label={t === '⌫' ? 'Apagar' : t}
+                    onPointerDown={(e) => { e.preventDefault(); tecla(t) }}
+                    onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tecla(t) } }}>{t}</button>
                 : <span key={`vazio-${i}`} aria-hidden="true" />)}
             </div>
-            <div className="links">
-              {etapa === 'verificar' && temBio && <button className="link" disabled={ocupado} onClick={usarBio}>Usar digital</button>}
-              {etapa === 'verificar' && <button className="link" onClick={() => { setErro(''); setEtapa('senha') }}>Esqueci o PIN</button>}
-              <button className="link" onClick={() => supabase.auth.signOut()}>Sair da conta</button>
+            {etapa === 'verificar' && temBio && (
+              <button type="button" className="bio-botao" disabled={ocupado} onClick={usarBio}>
+                <svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true">
+                  <path d="M6.5 5.2A9 9 0 0 1 21 12v1" /><path d="M3 12a9 9 0 0 1 1.3-4.7" /><path d="M3.5 16.5c.3-1.4.5-2.9.5-4.5a8 8 0 0 1 .2-1.7" />
+                  <path d="M7 12a5 5 0 0 1 10 0c0 3-.4 5.8-1.3 8.3" /><path d="M7.6 20.5C8.5 18 9 15.2 9 12a3 3 0 0 1 6 0c0 1 0 2-.2 3" /><path d="M12 12c0 3.6-.7 6.9-2 9.6" /><path d="M14.5 18.8c-.2.8-.5 1.6-.8 2.4" />
+                </svg>
+                <span>Usar digital</span>
+              </button>
+            )}
+            <div className="pin-rodape">
+              {etapa === 'verificar' && <><button type="button" className="link" onClick={() => { setErro(''); setEtapa('senha') }}>Esqueci o PIN</button><span className="sep" aria-hidden="true" /></>}
+              <button type="button" className="link" onClick={() => supabase.auth.signOut()}>Sair da conta</button>
             </div>
           </>
         )}

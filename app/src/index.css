@@ -377,3 +377,11 @@ input[type=checkbox] { accent-color: var(--green); width: 20px; height: 20px; mi
 .opcoes button { min-height: 34px; padding: 0 12px; border-radius: 17px; border: 1px solid var(--line); background: var(--card); color: var(--ink); font: inherit; font-size: 13px; font-weight: 600; }
 .opcoes button.on { border-color: var(--green); background: var(--green-soft); }
 .aviso-txt { color: #e0a43a; font-weight: 600; }
+
+/* ---------- PIN: toque rápido, digital em destaque e rodapé */
+.teclado button { touch-action: manipulation; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; transition: background .06s; }
+.bio-botao { display: flex; align-items: center; justify-content: center; gap: 10px; margin: 2px auto 0; min-height: 52px; padding: 0 22px; border-radius: 26px; border: 1px solid var(--green); background: var(--green-soft); color: var(--green); font: inherit; font-weight: 700; font-size: 16px; touch-action: manipulation; }
+.bio-botao:disabled { opacity: .4; }
+.pin-rodape { display: flex; align-items: center; justify-content: center; gap: 16px; margin: 4px -4px -4px; padding-top: 14px; border-top: 1px solid var(--line); }
+.pin-rodape .link { flex: 1; text-align: center; }
+.pin-rodape .sep { width: 1px; align-self: stretch; min-height: 22px; background: var(--line); }
