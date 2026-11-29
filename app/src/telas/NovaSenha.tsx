@@ -16,6 +16,8 @@ export default function NovaSenha({ onFim }: { onFim: () => void }) {
     const { error } = await supabase.auth.updateUser({ password: senha })
     setOcupado(false)
     if (error) { setErro(error.message.includes('weak') || error.message.includes('pwned') ? 'Senha fraca ou vazada em outro site. Escolha outra.' : 'Não foi possível salvar a senha.'); return }
+    // Senha trocada: derruba as sessões abertas em outros aparelhos (quem tinha a senha antiga sai).
+    await supabase.auth.signOut({ scope: 'others' }).catch(() => {})
     onFim()
   }
 

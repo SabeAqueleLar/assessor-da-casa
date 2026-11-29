@@ -31,7 +31,7 @@ export default function Login() {
         const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password: senha })
         if (error) setErro(traduzir(error.message))
       } else if (modo === 'criar') {
-        if (senha.length < 8) { setErro('A senha precisa ter pelo menos 8 caracteres.'); return }
+        if (senha.length < 10) { setErro('Use pelo menos 10 caracteres.'); return }
         if (senha !== senha2) { setErro('As senhas não conferem.'); return }
         const { data, error } = await supabase.auth.signUp({
           email: email.trim(), password: senha, options: { emailRedirectTo: window.location.origin },
