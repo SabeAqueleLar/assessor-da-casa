@@ -4,13 +4,14 @@ import type { Base } from '../lib/dados'
 import { fmtData, fmtDataHora } from '../lib/dados'
 import Reembolsos from './Reembolsos'
 import Sazonais from './Sazonais'
+import Arquivo from './Arquivo'
 import { ativarPush, desativarPush, enviarTeste, estadoPush } from '../lib/notificacoes'
 import { ativarBio, bioAtivaAqui, bioDisponivel, desativarBio } from '../lib/biometria'
 
 type ItemLixeira = { tabela: 'lancamentos' | 'regras' | 'contas_bancarias' | 'receitas_previstas' | 'sazonais' | 'cartoes' | 'contas_fixas' | 'grupos' | 'categorias'; id: string; tipo: string; titulo: string; sub: string; excluido_em: string }
 
 export default function Mais({ base, recarregarBase, iaAtiva }: { base: Base; recarregarBase: () => void; iaAtiva: boolean }) {
-  const [secao, setSecao] = useState<'menu' | 'lixeira' | 'regras' | 'reembolsos' | 'sazonais'>('menu')
+  const [secao, setSecao] = useState<'menu' | 'lixeira' | 'regras' | 'reembolsos' | 'sazonais' | 'arquivo'>('menu')
   const [lixeira, setLixeira] = useState<ItemLixeira[]>([])
   const [confirmaApagar, setConfirmaApagar] = useState<string | null>(null)
   const [push, setPush] = useState<string>('…')
@@ -105,6 +106,15 @@ export default function Mais({ base, recarregarBase, iaAtiva }: { base: Base; re
     )
   }
 
+  if (secao === 'arquivo') {
+    return (
+      <section className="pilha">
+        <button className="link volta" onClick={() => setSecao('menu')}>← Voltar</button>
+        <Arquivo base={base} />
+      </section>
+    )
+  }
+
   if (secao === 'reembolsos' || secao === 'sazonais') {
     return (
       <section className="pilha">
@@ -144,6 +154,7 @@ export default function Mais({ base, recarregarBase, iaAtiva }: { base: Base; re
   return (
     <section className="pilha">
       <div className="cartao menu">
+        <button onClick={() => setSecao('arquivo')}>Arquivo de boletos e comprovantes</button>
         <button onClick={() => setSecao('reembolsos')}>Reembolsos</button>
         <button onClick={() => setSecao('sazonais')}>Gastos sazonais <span className="mut">{base.sazonais.length}</span></button>
         <button onClick={() => setSecao('regras')}>Regras de categorização <span className="mut">{base.regras.length}</span></button>

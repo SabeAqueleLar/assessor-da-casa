@@ -4,6 +4,7 @@ import type { Base, Conta } from '../lib/dados'
 import { fmtData, hoje, numero } from '../lib/dados'
 import Cartoes from './Cartoes'
 import Vencimentos from './Vencimentos'
+import PagamentosMes from './PagamentosMes'
 import { HistoricoHolerites, ReceberForm } from './Holerites'
 
 type Receita = {
@@ -133,6 +134,7 @@ export default function Contas({ base, recarregarBase }: { base: Base; recarrega
 
   return (
     <section className="pilha">
+      <PagamentosMes base={base} />
       <Vencimentos base={base} />
 
       <div className="cartao">
