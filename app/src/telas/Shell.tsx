@@ -13,12 +13,13 @@ import Contas from './Contas'
 type Aba = 'inicio' | 'lancar' | 'contas' | 'orcamento' | 'mais'
 
 // 1ª tela: Assessor (print, comprovante, mensagem ou áudio). 2ª: Painel (orçamento em barras).
-const ABAS: { id: Aba; nome: string }[] = [
-  { id: 'lancar', nome: 'Assessor' },
-  { id: 'orcamento', nome: 'Painel' },
-  { id: 'inicio', nome: 'Lançamentos' },
-  { id: 'contas', nome: 'Contas' },
-  { id: 'mais', nome: 'Mais' },
+const I = (d: string) => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>
+const ABAS: { id: Aba; nome: string; icone: React.ReactNode }[] = [
+  { id: 'lancar', nome: 'Assessor', icone: I('M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9L12 3zM19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15z') },
+  { id: 'orcamento', nome: 'Painel', icone: I('M4 20V10M10 20V4M16 20v-7M22 20H2') },
+  { id: 'inicio', nome: 'Lançamentos', icone: I('M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01') },
+  { id: 'contas', nome: 'Contas', icone: I('M3 7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7zM3 10h18M7 15h4') },
+  { id: 'mais', nome: 'Mais', icone: I('M5 12h.01M12 12h.01M19 12h.01') },
 ]
 
 export default function Shell({ sessao, onBloquear }: { sessao: Session; onBloquear: () => void }) {
@@ -47,13 +48,18 @@ export default function Shell({ sessao, onBloquear }: { sessao: Session; onBloqu
   return (
     <div className="shell">
       <header className="topo">
-        <div>
-          <small className="mut">Assessor da Casa</small>
-          <h1>{nome ? `Olá, ${nome}` : 'Olá'}</h1>
+        <div className="ola">
+          <img src="/icon-192.png" alt="" width={38} height={38} />
+          <div>
+            <small className="mut">Assessor da Casa</small>
+            <h1>{nome ? `Olá, ${nome}` : 'Olá'}</h1>
+          </div>
         </div>
         <div className="acoes">
           <Central onIr={(a) => { if ((['inicio', 'lancar', 'contas', 'orcamento', 'mais'] as const).includes(a as Aba)) setAba(a as Aba) }} />
-          <button className="sec" onClick={onBloquear}>Bloquear</button>
+          <button className="icone-btn" onClick={onBloquear} aria-label="Bloquear" title="Bloquear">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></svg>
+          </button>
         </div>
       </header>
       <main className="conteudo">
@@ -71,7 +77,7 @@ export default function Shell({ sessao, onBloquear }: { sessao: Session; onBloqu
       </main>
       <nav className="abas" aria-label="Seções">
         {ABAS.map((a) => (
-          <button key={a.id} className={a.id === aba ? 'ativa' : ''} onClick={() => setAba(a.id)} aria-current={a.id === aba ? 'page' : undefined}>{a.nome}</button>
+          <button key={a.id} className={a.id === aba ? 'ativa' : ''} onClick={() => setAba(a.id)} aria-current={a.id === aba ? 'page' : undefined}>{a.icone}<span>{a.nome}</span></button>
         ))}
       </nav>
     </div>

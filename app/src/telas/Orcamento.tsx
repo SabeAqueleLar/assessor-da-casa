@@ -278,7 +278,7 @@ export default function Orcamento({ base, recarregarBase }: { base: Base; recarr
 
   return (
     <section className="pilha">
-      <div className="cartao">
+      <div className="cartao hero">
         <div className="cab">
           <button className="sec" onClick={() => mudarMes(-1)} aria-label="Mês anterior">‹</button>
           <h2 className="centro">{MESES[m - 1]} de {y}</h2>
