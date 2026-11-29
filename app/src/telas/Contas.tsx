@@ -4,7 +4,7 @@ import type { Base, Conta } from '../lib/dados'
 import { fmtData, hoje, numero } from '../lib/dados'
 import Cartoes from './Cartoes'
 import PagamentosMes from './PagamentosMes'
-import { HistoricoHolerites, ReceberForm } from './Holerites'
+import { HistoricoHolerites, HoleritesRecebidos, ReceberForm } from './Holerites'
 
 type Receita = {
   id: string; descricao: string; pessoa: string; tipo: 'regular' | 'pontual'; valor: number
@@ -198,6 +198,7 @@ export default function Contas({ base, recarregarBase, inicial }: { base: Base; 
 
       {sub === 'cartoes' && <Cartoes base={base} recarregarBase={recarregarBase} />}
 
+      {sub === 'renda' && <HoleritesRecebidos receitas={receitas} base={base} onMudou={carregar} />}
       {sub === 'renda' && <div className="cartao">
         <div className="cab"><h2>Receitas previstas</h2>
           {!formReceita && <button className="sec" onClick={() => setFormReceita({ ...vazioReceita })}>+ Receita</button>}

@@ -14,8 +14,10 @@ const fmtComp = (c: string) => `${MESES[Number(c.slice(5, 7)) - 1]}/${c.slice(2,
 // Regra: o primeiro holerite de uma receita mensal define o salário-base; os seguintes servem para conferir acréscimos e descontos variáveis.
 export type SugestaoHolerite = { valor_liquido?: number | null; competencia?: string | null; data_pagamento?: string | null; itens?: Item[] }
 
-export function ReceberForm({ r, base, onFim, onCancelar, arquivoInicial, sugestao }: {
+export function ReceberForm({ r, base, onFim, onCancelar, arquivoInicial, sugestao, arquivoPath, onConfirmado }: {
   r: ReceitaH; base: Base; onFim: () => void; onCancelar?: () => void; arquivoInicial?: File | null; sugestao?: SugestaoHolerite | null
+  // Holerite que chegou por e-mail: o PDF já está guardado; ao confirmar, marca o recebido como conferido.
+  arquivoPath?: string | null; onConfirmado?: () => Promise<unknown>
 }) {
   const primeiro = r.tipo === 'regular' && !r.base_definida_em
   const [valor, setValor] = useState(String(sugestao?.valor_liquido ?? r.valor).replace('.', ','))
@@ -38,7 +40,7 @@ export function ReceberForm({ r, base, onFim, onCancelar, arquivoInicial, sugest
     if (!v) { setErro('Informe o valor que caiu na conta.'); return }
     setOcupado(true)
     try {
-      const caminho = arquivo ? await enviarAnexo(arquivo) : null
+      const caminho = arquivo ? await enviarAnexo(arquivo) : arquivoPath ?? null
       const catNome = /13/.test(r.descricao) ? '13º salário' : /plr/i.test(r.descricao) ? 'PLR' : r.tipo === 'regular' ? 'Salário' : 'Outras receitas'
       const cat = base.categorias.find((c) => c.nome === catNome && c.tipo === 'receita')
       // Se esta receita já foi marcada como recebida no mesmo mês, só completa esse lançamento (sem duplicar a entrada).
@@ -69,6 +71,7 @@ export function ReceberForm({ r, base, onFim, onCancelar, arquivoInicial, sugest
         if (e2) throw e2
       }
       if (defineBase) await supabase.from('receitas_previstas').update({ valor: v, base_definida_em: competencia }).eq('id', r.id)
+      if (onConfirmado) await onConfirmado()
       onFim()
     } catch { setErro('Não foi possível registrar. Tente de novo.') } finally { setOcupado(false) }
   }
@@ -85,6 +88,7 @@ export function ReceberForm({ r, base, onFim, onCancelar, arquivoInicial, sugest
       </div>
       <label>{r.tipo === 'regular' ? `Holerite do ${r.dia === 31 ? 'último dia' : `dia ${r.dia ?? ''}`} · ${r.pessoa} (foto ou PDF)` : 'Comprovante (opcional)'}<input type="file" accept="image/*,application/pdf" onChange={(e) => setArquivo(e.target.files?.[0] ?? null)} /></label>
       {arquivo && arquivo === arquivoInicial && <p className="dica">Anexo: {arquivo.name}</p>}
+      {!arquivo && arquivoPath && <p className="dica">Holerite recebido por e-mail já anexado. <button type="button" className="link" onClick={async () => { const u = await linkAnexo(arquivoPath); if (u) window.open(u, '_blank', 'noopener') }}>Ver PDF</button></p>}
       {primeiro && <p className="dica">Primeiro holerite desta receita: o valor líquido informado passa a ser o salário-base (usado nas metas do orçamento).</p>}
 
       {r.tipo === 'regular' && !primeiro && (
@@ -143,5 +147,66 @@ export function HistoricoHolerites({ receitaId }: { receitaId: string }) {
         )
       })}
     </ul>
+  )
+}
+
+export type HoleriteRecebido = { id: string; pessoa: string | null; receita_prevista_id: string | null; competencia: string | null; valor_liquido: number | null; data_pagamento: string | null; arquivo_path: string | null; assunto: string | null; status: string }
+export const marcarHolerite = async (id: string, status: 'confirmado' | 'descartado') => { await supabase.from('holerites_recebidos').update({ status }).eq('id', id) }
+
+// Holerites encaminhados para o e-mail de contas que ainda não foram conferidos.
+export function HoleritesRecebidos({ receitas, base, onMudou }: { receitas: ReceitaH[]; base: Base; onMudou: () => void }) {
+  const [lista, setLista] = useState<HoleriteRecebido[]>([])
+  const [aberto, setAberto] = useState<string | null>(null)
+  const [escolha, setEscolha] = useState<Record<string, string>>({})
+  const carregar = useCallback(async () => {
+    const { data } = await supabase.from('holerites_recebidos').select('*').is('excluido_em', null).eq('status', 'pendente').order('criado_em', { ascending: false })
+    setLista((data ?? []) as HoleriteRecebido[])
+  }, [])
+  useEffect(() => { carregar() }, [carregar])
+  if (!lista.length) return null
+  const regulares = receitas.filter((x) => x.tipo === 'regular')
+  return (
+    <div className="cartao destaque">
+      <h2>Holerites recebidos por e-mail</h2>
+      <p className="mut sm">Confira e confirme para registrar a receita. O primeiro holerite de cada salário define o salário-base.</p>
+      <ul className="itens">
+        {lista.map((h) => {
+          const rid = escolha[h.id] ?? h.receita_prevista_id ?? ''
+          const r = regulares.find((x) => x.id === rid)
+          return (
+            <li key={h.id} className="coluna">
+              <div className="linha-item">
+                <div className="item-txt">
+                  <strong>Holerite{h.competencia ? ` ${fmtComp(h.competencia)}` : ''}{h.pessoa ? ` · ${h.pessoa}` : ''}</strong>
+                  <span className="mut sm">{h.assunto ?? 'Recebido por e-mail'}</span>
+                </div>
+                <span className="valor pos">{h.valor_liquido != null ? brl(h.valor_liquido) : '—'}</span>
+              </div>
+              {aberto === h.id ? (
+                <>
+                  <label className="form"><span className="mut sm">De qual salário é?</span>
+                    <select value={rid} onChange={(e) => setEscolha({ ...escolha, [h.id]: e.target.value })}>
+                      <option value="">Escolha</option>
+                      {regulares.map((x) => <option key={x.id} value={x.id}>{x.descricao} · {x.pessoa}</option>)}
+                    </select>
+                  </label>
+                  {r ? <ReceberForm key={r.id} r={r} base={base} arquivoPath={h.arquivo_path}
+                    sugestao={{ valor_liquido: h.valor_liquido, competencia: h.competencia, data_pagamento: h.data_pagamento }}
+                    onConfirmado={() => marcarHolerite(h.id, 'confirmado')}
+                    onFim={() => { setAberto(null); carregar(); onMudou() }} onCancelar={() => setAberto(null)} />
+                    : <p className="mut sm">{regulares.length ? 'Escolha o salário acima.' : 'Cadastre o salário em Renda antes de conferir.'}</p>}
+                </>
+              ) : (
+                <div className="linha acoes-item">
+                  <button className="btn-acao" onClick={() => setAberto(h.id)}>Conferir</button>
+                  {h.arquivo_path && <button className="link" onClick={async () => { const u = await linkAnexo(h.arquivo_path!); if (u) window.open(u, '_blank', 'noopener') }}>Ver PDF</button>}
+                  <button className="link" onClick={async () => { await marcarHolerite(h.id, 'descartado'); carregar() }}>Descartar</button>
+                </div>
+              )}
+            </li>
+          )
+        })}
+      </ul>
+    </div>
   )
 }

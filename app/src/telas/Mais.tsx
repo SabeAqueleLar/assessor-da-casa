@@ -5,6 +5,7 @@ import { fmtData, fmtDataHora } from '../lib/dados'
 import Reembolsos from './Reembolsos'
 import Sazonais from './Sazonais'
 import Arquivo, { carregarArquivo } from './Arquivo'
+import Remetentes from './Remetentes'
 
 const TABELAS_LIXEIRA = ['lancamentos', 'regras', 'contas_bancarias', 'receitas_previstas', 'sazonais', 'cartoes', 'contas_fixas', 'grupos', 'categorias'] as const
 import { ativarPush, desativarPush, enviarTeste, estadoPush } from '../lib/notificacoes'
@@ -181,6 +182,7 @@ export default function Mais({ base, recarregarBase, iaAtiva, inicial }: { base:
         <button onClick={() => setSecao('lixeira')}><span className="menu-txt">Lixeira{cont ? <small className="mut">{cont.lixeira} ite{cont.lixeira === 1 ? 'm' : 'ns'} para restaurar</small> : null}</span></button>
       </div>
       <h2 className="titulo-secao">Configurações</h2>
+      <Remetentes base={base} />
       <div className="cartao">
         <h2>Notificações</h2>
         <p className="mut sm">8h30: contas vencendo ou vencidas e reembolsos. 20h30: aviso se ninguém lançou nada e contas que vencem hoje. Domingo 19h: relatório da semana, repetido até você abrir o app.</p>

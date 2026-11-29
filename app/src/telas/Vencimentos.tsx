@@ -126,7 +126,8 @@ export default function Vencimentos({ base, onMudou, novaFixa }: { base: Base; o
     const { data, error } = await supabase.functions.invoke('boletos-email', { body: {} })
     setBuscando(false)
     if (error || data?.erro) { setMsgEmail(data?.erro === 'login_recusado' ? 'O Gmail recusou o acesso: confira a senha de app.' : 'Não consegui ler o e-mail agora.'); return }
-    setMsgEmail(data.boletos ? `${data.boletos} boleto${data.boletos > 1 ? 's' : ''} novo${data.boletos > 1 ? 's' : ''}.` : 'Nenhum boleto novo.')
+    const partes = [data.boletos ? `${data.boletos} boleto${data.boletos > 1 ? 's' : ''} novo${data.boletos > 1 ? 's' : ''}` : '', data.holerites ? `${data.holerites} holerite${data.holerites > 1 ? 's' : ''} para conferir em Renda` : ''].filter(Boolean)
+    setMsgEmail(partes.length ? partes.join(' · ') + '.' : 'Nada novo.')
     if (data.boletos) carregar()
   }
 
@@ -135,7 +136,7 @@ export default function Vencimentos({ base, onMudou, novaFixa }: { base: Base; o
       <div className="linha">
         {!avulso && <button className="sec" onClick={() => { setAvulso({ ...vazioAvulso, arquivo: null }); setErro('') }}>+ Conta avulsa</button>}
         <button className="sec" onClick={() => setVerFixas(!verFixas)}>{verFixas ? 'Fechar contas fixas' : `Contas fixas (${fixas.length})`}</button>
-        <button className="sec" disabled={buscando} onClick={buscarEmails}>{buscando ? 'Lendo e-mails…' : 'Buscar boletos no e-mail'}</button>
+        <button className="sec" disabled={buscando} onClick={buscarEmails}>{buscando ? 'Lendo e-mails…' : 'Buscar no e-mail'}</button>
       </div>
       {msgEmail && <p className="mut sm">{msgEmail}</p>}
       <p className="mut sm">Boletos encaminhados para urcontas19@gmail.com entram na lista sozinhos. Uma conta só vira paga com comprovante.</p>

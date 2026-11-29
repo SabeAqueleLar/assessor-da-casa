@@ -5,7 +5,7 @@ import CartaoChat from './CartaoChat'
 import type { Campo, LancChat, Rascunho } from './CartaoChat'
 import FormLancamento from './FormLancamento'
 import { Icone } from '../lib/icones'
-import { ReceberForm } from './Holerites'
+import { ReceberForm, marcarHolerite } from './Holerites'
 import type { ReceitaH, SugestaoHolerite } from './Holerites'
 import { supabase, brl } from '../lib/supabase'
 
@@ -30,7 +30,7 @@ function criarReconhecedor(): Reconhecedor | null {
 
 type Etapa = { modo: 'captura' }
   | { modo: 'form'; sugestao: SugestaoIa | null; arquivo: File | null; descricao?: string; aviso?: string }
-  | { modo: 'holerite'; arquivo: File | null; sugestao: SugestaoHolerite | null; funcionario: string | null; aviso?: string }
+  | { modo: 'holerite'; arquivo: File | null; sugestao: SugestaoHolerite | null; funcionario: string | null; aviso?: string; arquivoPath?: string | null; recebidoId?: string; msgId?: number }
 
 const semAcento = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
 
@@ -294,13 +294,13 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome, meuId }: { ba
 
   function escolher(f: File | null, holerite = false) { setArquivo(f); setEhHolerite(holerite && !!f); setMenu(false); setDica('') }
 
-  async function abrirHolerite(arq: File | null, sug: SugestaoHolerite | null, funcionario: string | null, aviso?: string) {
+  async function abrirHolerite(arq: File | null, sug: SugestaoHolerite | null, funcionario: string | null, aviso?: string, extra?: { arquivoPath?: string | null; recebidoId?: string; msgId?: number; receitaId?: string | null }) {
     const { data } = await supabase.from('receitas_previstas').select('id,descricao,pessoa,tipo,valor,conta_id,dia,base_definida_em')
       .is('excluido_em', null).eq('tipo', 'regular').eq('ativo', true).order('pessoa').order('dia')
     const lista = (data ?? []) as ReceitaH[]
     setReceitas(lista)
-    setReceitaId(lista.length ? receitaProvavel(lista, funcionario, meuNome, sug?.data_pagamento).id : '')
-    setEtapa({ modo: 'holerite', arquivo: arq, sugestao: sug, funcionario, aviso })
+    setReceitaId(extra?.receitaId && lista.some((x) => x.id === extra.receitaId) ? extra.receitaId : lista.length ? receitaProvavel(lista, funcionario, meuNome, sug?.data_pagamento).id : '')
+    setEtapa({ modo: 'holerite', arquivo: arq, sugestao: sug, funcionario, aviso, arquivoPath: extra?.arquivoPath, recebidoId: extra?.recebidoId, msgId: extra?.msgId })
   }
 
   // ---------- lançamento dentro do chat
@@ -544,6 +544,14 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome, meuId }: { ba
   }
 
   async function clicarBotao(m: Linha, b: Botao) {
+    // Holerite que chegou por e-mail: abre a conferência; o botão só some quando for confirmado.
+    if (b.acao.startsWith('holerite:')) {
+      const { data: h } = await supabase.from('holerites_recebidos').select('*').eq('id', b.acao.slice(9)).maybeSingle()
+      if (!h || h.status !== 'pendente') { tirarBotoes(m.id); add({ de: 'assessor', texto: h ? 'Este holerite já foi conferido.' : 'Não encontrei este holerite.' }); return }
+      await abrirHolerite(null, { valor_liquido: h.valor_liquido, competencia: h.competencia, data_pagamento: h.data_pagamento }, h.pessoa,
+        'Holerite recebido por e-mail. Confira o valor e o mês e confirme.', { arquivoPath: h.arquivo_path, recebidoId: h.id, msgId: m.id, receitaId: h.receita_prevista_id })
+      return
+    }
     tirarBotoes(m.id)
     const [acao, alvo] = b.acao.split(':')
     const msgId = Number(alvo)
@@ -723,7 +731,9 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome, meuId }: { ba
                 {receitas.map((x) => <option key={x.id} value={x.id}>{x.descricao} · {x.pessoa}</option>)}
               </select>
             </label>
-            {r && <ReceberForm key={r.id} r={r} base={base} arquivoInicial={etapa.arquivo} sugestao={etapa.sugestao} onFim={() => voltar(true)} onCancelar={() => voltar(false)} />}
+            {r && <ReceberForm key={r.id} r={r} base={base} arquivoInicial={etapa.arquivo} sugestao={etapa.sugestao} arquivoPath={etapa.arquivoPath}
+              onConfirmado={etapa.recebidoId ? async () => { await marcarHolerite(etapa.recebidoId!, 'confirmado'); if (etapa.msgId) tirarBotoes(etapa.msgId) } : undefined}
+              onFim={() => voltar(true)} onCancelar={() => voltar(false)} />}
           </>
         )}
       </section>

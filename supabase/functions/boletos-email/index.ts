@@ -187,6 +187,30 @@ export function membroRemetente(headers: { key: string; value: string }[], de: s
   return null
 }
 
+// ---------- holerite ----------
+const MESES_NOME = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro']
+export const pareceHolerite = (t: string) => /holerite|contra-?cheque|demonstrativo de pagamento|recibo de pagamento de sal|folha de pagamento/i.test(t)
+const numBr = (t: string) => Number(t.replace(/\./g, '').replace(',', '.'))
+// Valor líquido: procura "líquido" perto de um valor; fica com o último (o total costuma vir no fim).
+export function acharLiquido(t: string): number | null {
+  const ms = [...t.matchAll(/l[ií]quido(?:\s+a\s+receber|\s+a\s+pagar|\s+do\s+m[eê]s)?[^\d\n]{0,40}(?:\n[^\d\n]{0,40})?([\d]{1,3}(?:\.\d{3})*,\d{2})/gi)]
+  const v = ms.map((m) => numBr(m[1])).filter((n) => n > 0)
+  return v.length ? v[v.length - 1] : null
+}
+// Mês de referência: "Referência: 11/2026", "Competência 11/2026", "Novembro/2026", "novembro de 2026".
+export function acharCompetencia(t: string): string | null {
+  const a = t.match(/(?:refer[eê]ncia|compet[eê]ncia|m[eê]s\s*\/\s*ano|per[ií]odo)[^\d\n]{0,20}(\d{1,2})\s*\/\s*(\d{4})/i)
+  if (a) return `${a[2]}-${a[1].padStart(2, '0')}`
+  const b = t.toLowerCase().match(new RegExp(`(${MESES_NOME.join('|')})\\s*(?:\\/|de)\\s*(\\d{4})`))
+  if (b) return `${b[2]}-${String(MESES_NOME.indexOf(b[1]) + 1).padStart(2, '0')}`
+  return null
+}
+// Data do crédito: "Data de pagamento", "Data do crédito", "Pago em".
+export function acharDataPagamento(t: string): string | null {
+  const m = t.match(/(?:data\s+(?:de|do)\s+(?:pagamento|cr[eé]dito)|pago\s+em|cr[eé]dito\s+em)[^\d\n]{0,15}(\d{2})\/(\d{2})\/(\d{4})/i)
+  return m ? `${m[3]}-${m[2]}-${m[1]}` : null
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS })
   const url = Deno.env.get('SUPABASE_URL')!
@@ -210,18 +234,25 @@ Deno.serve(async (req) => {
   const usuario = Deno.env.get('GMAIL_USUARIO'), senha = (Deno.env.get('GMAIL_SENHA_APP') ?? '').replace(/\s+/g, '')
   if (!usuario || !senha) return json({ erro: 'sem_credenciais' }, 500)
 
-  const [{ data: mb }, { data: cv }, { data: regras }, { data: fixas }] = await Promise.all([
-    db.from('membros').select('email'), db.from('convites').select('email'),
+  const [{ data: mb }, { data: cv }, { data: regras }, { data: fixas }, { data: extras }] = await Promise.all([
+    db.from('membros').select('email,nome'), db.from('convites').select('email'),
     db.from('regras').select('padrao,tipo_match,categoria_id').is('excluido_em', null),
     db.from('contas_fixas').select('id,descricao,categoria_id').is('excluido_em', null),
+    db.from('remetentes_autorizados').select('email,pessoa').is('excluido_em', null),
+  ])
+  // Quem é quem: e-mail (Gmail ou da empresa) → nome da pessoa.
+  const pessoaDoEmail = new Map<string, string>([
+    ...(mb ?? []).filter((x: { email: string | null; nome: string }) => x.email).map((x: { email: string; nome: string }) => [x.email.toLowerCase(), x.nome] as [string, string]),
+    ...(extras ?? []).map((x: { email: string; pessoa: string }) => [x.email.toLowerCase(), x.pessoa] as [string, string]),
   ])
   const { data: cats } = await db.from('categorias').select('id,nome').is('excluido_em', null).eq('tipo', 'despesa')
   // "Água setembro" no assunto: categoria Água.
   const catPeloNome = (alvo: string) => (cats ?? []).filter((c) => normalizar(c.nome).length >= 4 && alvo.includes(normalizar(c.nome))).sort((a, b) => b.nome.length - a.nome.length)[0]?.id ?? null
-  const permitidos = new Set([...(mb ?? []), ...(cv ?? [])].map((x: { email: string }) => x.email.toLowerCase()))
+  const permitidos = new Set([...(mb ?? []), ...(cv ?? []), ...(extras ?? [])].filter((x: { email: string | null }) => x.email).map((x: { email: string }) => x.email.toLowerCase()))
+  const holerites: { titulo: string; corpo: string }[] = []
 
   const imap = new Imap()
-  const resumo = { lidos: 0, boletos: 0, ignorados: 0, recusados: 0, falhas: 0 }
+  const resumo = { lidos: 0, boletos: 0, holerites: 0, ignorados: 0, recusados: 0, falhas: 0 }
   const avisos: { titulo: string; corpo: string }[] = []
   try {
     await imap.abrir()
@@ -265,8 +296,59 @@ Deno.serve(async (req) => {
           await imap.cmd(`UID STORE ${uid} +FLAGS (\\Seen)`); continue
         }
 
-        // Procura o boleto: primeiro nos PDFs, depois no texto do e-mail.
         const pdfs = (email.attachments ?? []).filter((a) => a.mimeType === 'application/pdf' || /\.pdf$/i.test(a.filename ?? ''))
+
+        // Holerite: nunca vira conta a pagar. Fica pendente para alguém conferir no app.
+        if (pareceHolerite(`${email.subject ?? ''} ${pdfs.map((p) => p.filename).join(' ')}`)) {
+          const remetente = membroRemetente(email.headers, de, permitidos) ?? de
+          let texto = ''
+          let pdf: (typeof pdfs)[number] | null = null
+          for (const a of pdfs) { const t = await textoPdf(a.content as ArrayBuffer, senhasPdf); if (t.trim()) { texto = t; pdf = a; break } }
+          pdf ??= pdfs[0] ?? null
+          const corpo = `${email.subject ?? ''}\n${email.text ?? ''}`
+          const tudo = `${texto}\n${corpo}`
+          // Pessoa: quem encaminhou; se não der, o nome que aparece no holerite.
+          let pessoa = pessoaDoEmail.get(remetente.toLowerCase()) ?? pessoaDoEmail.get(de) ?? null
+          if (!pessoa) pessoa = (mb ?? []).map((x: { nome: string }) => x.nome).find((n: string) => normalizar(tudo).includes(normalizar(n))) ?? null
+          const valor_liquido = acharLiquido(tudo)
+          const competencia = acharCompetencia(tudo)
+          const data_pagamento = acharDataPagamento(tudo)
+          // Salário certo: da pessoa, pelo dia do crédito (ou "adiantamento" = dia 15).
+          let receita_prevista_id: string | null = null
+          if (pessoa) {
+            const { data: rs } = await db.from('receitas_previstas').select('id,dia').is('excluido_em', null).eq('tipo', 'regular').eq('ativo', true).eq('pessoa', pessoa)
+            if (rs?.length) {
+              const dia = data_pagamento ? Number(data_pagamento.slice(8, 10)) : /adiantamento|quinzena/i.test(tudo) ? 15 : 31
+              receita_prevista_id = [...rs].sort((a, b) => Math.abs((a.dia ?? 31) - dia) - Math.abs((b.dia ?? 31) - dia))[0].id
+            }
+          }
+          let arquivo_path: string | null = null
+          if (pdf) {
+            const caminho = `${new Date().toISOString().slice(0, 7)}/${crypto.randomUUID()}.pdf`
+            const up = await db.storage.from('anexos').upload(caminho, pdf.content as ArrayBuffer, { contentType: 'application/pdf' })
+            if (!up.error) arquivo_path = caminho
+          }
+          const { data: novo, error } = await db.from('holerites_recebidos').insert({
+            pessoa, receita_prevista_id, competencia, valor_liquido, data_pagamento, arquivo_path,
+            assunto: (email.subject ?? '').slice(0, 200), remetente,
+          }).select('id').single()
+          if (error) throw error
+          const mesTxt = competencia ? `${MESES_NOME[Number(competencia.slice(5, 7)) - 1]}` : ''
+          const desc = `holerite${mesTxt ? ` de ${mesTxt}` : ''}${pessoa ? ` d${/a$/i.test(pessoa) ? 'a' : 'o'} ${pessoa}` : ''}`
+          const falta = [!valor_liquido && 'o valor líquido', !competencia && 'o mês', !pessoa && 'de quem é'].filter(Boolean) as string[]
+          await db.from('chat_mensagens').insert({
+            autor: null, tom: 'ok', ref: `holerite-email:${novo.id}`,
+            texto: `🧾 Chegou por e-mail o ${desc}${valor_liquido ? `, líquido ${brl(valor_liquido)}` : ''}.${falta.length ? ` Não consegui ler ${falta.join(', ')}: complete na conferência.` : ''} Confira para registrar a receita.`,
+            botoes: [{ rotulo: 'Conferir holerite', acao: `holerite:${novo.id}` }],
+          })
+          resumo.holerites++
+          await registrar('holerite')
+          await imap.cmd(`UID STORE ${uid} +FLAGS (\\Seen)`)
+          holerites.push({ titulo: '🧾 Holerite recebido', corpo: `${desc[0].toUpperCase()}${desc.slice(1)}${valor_liquido ? `, líquido ${brl(valor_liquido)}` : ''}. Toque para conferir.` })
+          continue
+        }
+
+        // Procura o boleto: primeiro nos PDFs, depois no texto do e-mail.
         let boleto: Boleto | null = null, textoUsado = '', pdfBoleto: (typeof pdfs)[number] | null = null, outrosCodigos: Boleto[] = []
         for (const a of pdfs) {
           const t = await textoPdf(a.content as ArrayBuffer, senhasPdf)
@@ -379,6 +461,13 @@ Deno.serve(async (req) => {
   imap.fechar()
 
   // Aviso no celular pela função de avisos.
+  if (holerites.length) {
+    const { data: s } = await db.rpc('obter_segredo', { nome: 'cron_secret' })
+    await fetch(`${url}/functions/v1/avisos`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'x-cron-secret': s as string },
+      body: JSON.stringify({ acao: 'boleto', titulo: holerites[0].titulo, corpo: holerites.map((h) => h.corpo).join(' · ').slice(0, 300), url: '/?aba=lancar' }),
+    }).catch((e) => console.error('aviso falhou', e))
+  }
   if (avisos.length) {
     const { data: s } = await db.rpc('obter_segredo', { nome: 'cron_secret' })
     const um = avisos.length === 1
