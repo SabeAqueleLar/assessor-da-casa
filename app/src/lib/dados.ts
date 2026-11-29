@@ -126,6 +126,8 @@ export async function linkAnexo(caminho: string) {
 export type SugestaoIa = {
   tipo: 'despesa' | 'receita' | 'transferencia'; descricao: string; estabelecimento: string | null; valor: number | null;
   data: string | null; categoria: string | null; origem: string | null; duvida: boolean
+  eh_holerite?: boolean
+  holerite?: null | { funcionario?: string | null; valor_liquido?: number | null; competencia?: string | null; data_pagamento?: string | null; itens?: { descricao: string; tipo: 'acrescimo' | 'desconto'; valor: number }[] }
 }
 
 // Prepara um anexo para a IA: imagens são reduzidas (máx. 1600 px, JPEG) para gastar menos; PDF vai como está.

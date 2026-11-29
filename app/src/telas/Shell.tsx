@@ -62,7 +62,7 @@ export default function Shell({ sessao, onBloquear }: { sessao: Session; onBloqu
         {!base ? <p className="mut">Carregando…</p> : (
           <>
             {aba === 'inicio' && <Lancamentos base={base} iaAtiva={iaAtiva} recarregarBase={recarregarBase} />}
-            {aba === 'lancar' && <Captura base={base} iaAtiva={iaAtiva} onSalvo={recarregarBase} />}
+            {aba === 'lancar' && <Captura base={base} iaAtiva={iaAtiva} onSalvo={recarregarBase} meuNome={nome} />}
             {aba === 'contas' && <Contas base={base} recarregarBase={recarregarBase} />}
             {aba === 'orcamento' && <Orcamento base={base} recarregarBase={recarregarBase} />}
             {aba === 'mais' && <Mais base={base} recarregarBase={recarregarBase} iaAtiva={iaAtiva} />}

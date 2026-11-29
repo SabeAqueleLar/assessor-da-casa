@@ -263,7 +263,7 @@ export default function Contas({ base, recarregarBase }: { base: Base; recarrega
                 {recebendo === r.id && <ReceberForm r={r} base={base} onFim={() => { setRecebendo(null); carregar() }} />}
                 {verHolerites === r.id && <HistoricoHolerites receitaId={r.id} />}
                 <div className="linha acoes-item">
-                  {recebida ? <span className="ok sm">{r.tipo === 'regular' ? 'Recebida este mês' : 'Recebida'}</span>
+                  {recebida ? <span className="ok sm">{r.tipo === 'regular' ? 'Recebida este mês' : 'Recebida'}{r.tipo === 'regular' && <> · <button className="link" onClick={() => setRecebendo(r.id)}>Anexar holerite</button></>}</span>
                     : <button className="link" onClick={() => setRecebendo(r.id)}><strong>Recebi</strong></button>}
                   {r.tipo === 'regular' && <button className="link" onClick={() => setVerHolerites(verHolerites === r.id ? null : r.id)}>Holerites</button>}
                   <button className="link" onClick={() => setFormReceita({ id: r.id, descricao: r.descricao, pessoa: r.pessoa, tipo: r.tipo, valor: String(r.valor).replace('.', ','), dia: String(r.dia ?? 15), data: r.data ?? hoje(), conta_id: r.conta_id ?? '', destino_deposito: r.destino_deposito ?? '', pagamentos: [] })}>Editar</button>

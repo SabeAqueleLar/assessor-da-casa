@@ -12,14 +12,19 @@ const fmtComp = (c: string) => `${MESES[Number(c.slice(5, 7)) - 1]}/${c.slice(2,
 
 // "Recebi": registra a entrada com o valor real e, se houver, o holerite do mês.
 // Regra: o primeiro holerite de uma receita mensal define o salário-base; os seguintes servem para conferir acréscimos e descontos variáveis.
-export function ReceberForm({ r, base, onFim }: { r: ReceitaH; base: Base; onFim: () => void }) {
+export type SugestaoHolerite = { valor_liquido?: number | null; competencia?: string | null; data_pagamento?: string | null; itens?: Item[] }
+
+export function ReceberForm({ r, base, onFim, onCancelar, arquivoInicial, sugestao }: {
+  r: ReceitaH; base: Base; onFim: () => void; onCancelar?: () => void; arquivoInicial?: File | null; sugestao?: SugestaoHolerite | null
+}) {
   const primeiro = r.tipo === 'regular' && !r.base_definida_em
-  const [valor, setValor] = useState(String(r.valor).replace('.', ','))
-  const [data, setData] = useState(hoje())
-  const [competencia, setCompetencia] = useState(hoje().slice(0, 7))
+  const [valor, setValor] = useState(String(sugestao?.valor_liquido ?? r.valor).replace('.', ','))
+  const [data, setData] = useState(sugestao?.data_pagamento && sugestao.data_pagamento <= hoje() ? sugestao.data_pagamento : hoje())
+  const [competencia, setCompetencia] = useState(sugestao?.competencia && /^\d{4}-\d{2}$/.test(sugestao.competencia) ? sugestao.competencia : hoje().slice(0, 7))
   const [contaId, setContaId] = useState(r.conta_id ?? base.contas[0]?.id ?? '')
-  const [arquivo, setArquivo] = useState<File | null>(null)
-  const [itens, setItens] = useState<{ descricao: string; tipo: 'acrescimo' | 'desconto'; valor: string }[]>([])
+  const [arquivo, setArquivo] = useState<File | null>(arquivoInicial ?? null)
+  const [itens, setItens] = useState<{ descricao: string; tipo: 'acrescimo' | 'desconto'; valor: string }[]>(
+    (sugestao?.itens ?? []).filter((i) => i.descricao && i.valor).map((i) => ({ descricao: i.descricao, tipo: i.tipo === 'desconto' ? 'desconto' : 'acrescimo', valor: String(i.valor).replace('.', ',') })))
   const [erro, setErro] = useState('')
   const [ocupado, setOcupado] = useState(false)
 
@@ -36,11 +41,24 @@ export function ReceberForm({ r, base, onFim }: { r: ReceitaH; base: Base; onFim
       const caminho = arquivo ? await enviarAnexo(arquivo) : null
       const catNome = /13/.test(r.descricao) ? '13º salário' : /plr/i.test(r.descricao) ? 'PLR' : r.tipo === 'regular' ? 'Salário' : 'Outras receitas'
       const cat = base.categorias.find((c) => c.nome === catNome && c.tipo === 'receita')
-      const { data: lanc, error: e1 } = await supabase.from('lancamentos').insert({
-        tipo: 'receita', descricao: `${r.descricao} (${r.pessoa})`, valor: v, data, categoria_id: cat?.id ?? null,
-        conta_id: contaId || null, origem: 'outro', receita_prevista_id: r.id, anexo_path: caminho,
-      }).select('id').single()
-      if (e1) throw e1
+      // Se esta receita já foi marcada como recebida no mesmo mês, só completa esse lançamento (sem duplicar a entrada).
+      const mesData = data.slice(0, 7)
+      const fimMes = new Date(Number(mesData.slice(0, 4)), Number(mesData.slice(5, 7)), 0).getDate()
+      const { data: jaExiste } = await supabase.from('lancamentos').select('id,anexo_path').is('excluido_em', null)
+        .eq('receita_prevista_id', r.id).gte('data', `${mesData}-01`).lte('data', `${mesData}-${fimMes}`).limit(1).maybeSingle()
+      let lanc: { id: string }
+      if (jaExiste) {
+        const { error } = await supabase.from('lancamentos').update({ valor: v, data, conta_id: contaId || null, anexo_path: caminho ?? jaExiste.anexo_path }).eq('id', jaExiste.id)
+        if (error) throw error
+        lanc = { id: jaExiste.id }
+      } else {
+        const { data: novo, error: e1 } = await supabase.from('lancamentos').insert({
+          tipo: 'receita', descricao: `${r.descricao} (${r.pessoa})`, valor: v, data, categoria_id: cat?.id ?? null,
+          conta_id: contaId || null, origem: 'outro', receita_prevista_id: r.id, anexo_path: caminho,
+        }).select('id').single()
+        if (e1) throw e1
+        lanc = novo
+      }
       const defineBase = primeiro && !!caminho
       if (caminho || itens.length) {
         const { error: e2 } = await supabase.from('holerites').upsert({
@@ -66,6 +84,7 @@ export function ReceberForm({ r, base, onFim }: { r: ReceitaH; base: Base; onFim
         {r.tipo === 'regular' && <label>Mês do holerite<input type="month" value={competencia} onChange={(e) => setCompetencia(e.target.value)} /></label>}
       </div>
       <label>{r.tipo === 'regular' ? `Holerite do ${r.dia === 31 ? 'último dia' : `dia ${r.dia ?? ''}`} · ${r.pessoa} (foto ou PDF)` : 'Comprovante (opcional)'}<input type="file" accept="image/*,application/pdf" onChange={(e) => setArquivo(e.target.files?.[0] ?? null)} /></label>
+      {arquivo && arquivo === arquivoInicial && <p className="dica">Anexo: {arquivo.name}</p>}
       {primeiro && <p className="dica">Primeiro holerite desta receita: o valor líquido informado passa a ser o salário-base (usado nas metas do orçamento).</p>}
 
       {r.tipo === 'regular' && !primeiro && (
@@ -90,7 +109,7 @@ export function ReceberForm({ r, base, onFim }: { r: ReceitaH; base: Base; onFim
         </>
       )}
       {erro && <p className="erro">{erro}</p>}
-      <div className="linha"><button className="pri" disabled={ocupado} onClick={salvar}>{ocupado ? 'Salvando…' : 'Confirmar recebimento'}</button><button className="sec" onClick={onFim}>Cancelar</button></div>
+      <div className="linha"><button className="pri" disabled={ocupado} onClick={salvar}>{ocupado ? 'Salvando…' : 'Confirmar recebimento'}</button><button className="sec" onClick={onCancelar ?? onFim}>Cancelar</button></div>
     </div>
   )
 }

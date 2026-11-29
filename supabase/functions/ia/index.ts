@@ -62,15 +62,16 @@ Deno.serve(async (req) => {
       const hoje = String(corpo.hoje ?? new Date().toISOString().slice(0, 10))
       const prompt = `Você organiza o orçamento de uma família brasileira. Hoje é ${hoje}.
 Transforme a mensagem${bloco ? ' e o comprovante/print anexo' : ''} em UM lançamento financeiro e responda só com JSON, sem texto fora dele:
-{"tipo":"despesa|receita|transferencia","descricao":"curta","estabelecimento":"nome do lugar ou favorecido ou null","valor":number|null,"data":"AAAA-MM-DD","categoria":"uma das categorias ou null","origem":"pix|debito|cartao|dinheiro|boleto|outro|null","duvida":true|false}
+{"tipo":"despesa|receita|transferencia","descricao":"curta","estabelecimento":"nome do lugar ou favorecido ou null","valor":number|null,"data":"AAAA-MM-DD","categoria":"uma das categorias ou null","origem":"pix|debito|cartao|dinheiro|boleto|outro|null","duvida":true|false,"eh_holerite":true|false,"holerite":null|{"funcionario":"nome","valor_liquido":number,"competencia":"AAAA-MM","data_pagamento":"AAAA-MM-DD|null","itens":[{"descricao":"texto","tipo":"acrescimo|desconto","valor":number}]}}
 Categorias permitidas: ${categorias.join('; ')}.
+Se o anexo for um holerite/contracheque: "eh_holerite" = true, "tipo" = "receita", "valor" = líquido a receber, e preencha "holerite" (competência = mês de referência; em "itens" só as verbas que variam de um mês para outro, como hora extra, adicionais, coparticipação de plano de saúde, faltas, vale; não inclua salário-base, INSS nem IRRF). Senão, "eh_holerite" = false e "holerite" = null.
 Regras: no comprovante, use o valor total pago, a data da transação e o nome do recebedor como estabelecimento; a mensagem do usuário prevalece se contradizer o anexo. Datas relativas ("ontem", "dia 10") a partir de hoje; sem data, hoje. Valor em reais com ponto decimal. "duvida" = true se a categoria for incerta (ex.: loja que vende de tudo).
 Mensagem: """${texto || '(sem texto, só o anexo)'}"""`
       const modelo = 'claude-haiku-5-5'
       const r = await fetch('https://api.anthropic.com/v1/messages', {
         method: 'POST',
         headers: { 'x-api-key': chave, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-        body: JSON.stringify({ model: modelo, max_tokens: 400, messages: [{ role: 'user', content: bloco ? [bloco, { type: 'text', text: prompt }] : prompt }] }),
+        body: JSON.stringify({ model: modelo, max_tokens: 800, messages: [{ role: 'user', content: bloco ? [bloco, { type: 'text', text: prompt }] : prompt }] }),
       })
       if (!r.ok) return json({ erro: 'falha_ia', status: r.status })
       const resp = await r.json()
