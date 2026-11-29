@@ -305,27 +305,53 @@ Deno.serve(async (req) => {
           let pdf: (typeof pdfs)[number] | null = null
           for (const a of pdfs) { const t = await textoPdf(a.content as ArrayBuffer, senhasPdf); if (t.trim()) { texto = t; pdf = a; break } }
           pdf ??= pdfs[0] ?? null
+          // Sem PDF anexado: o aviso do portal costuma trazer um link para o documento.
+          // Tenta baixar (só HTTPS, só arquivo que comece como PDF, até 10 MB). Se o portal pedir login, não baixa nada.
+          let pdfLink: ArrayBuffer | null = null
+          if (!pdf) {
+            const desembrulhar = (u: string) => {
+              try { const x = new URL(u); if (/safelinks\.protection\.outlook\.com$/i.test(x.hostname)) return x.searchParams.get('url') ?? u; return u } catch { return u }
+            }
+            const hrefs = [...(email.html ?? '').matchAll(/href\s*=\s*["']([^"']+)["']/gi)].map((m) => m[1].replace(/&amp;/g, '&'))
+            const soltos = [...(email.text ?? '').matchAll(/https:\/\/[^\s<>"')\]]+/g)].map((m) => m[0])
+            const ruido = /unsubscribe|descadastr|facebook|instagram|linkedin|twitter|youtube|whatsapp|google\.com\/maps|\.(png|jpe?g|gif)(\?|$)/i
+            const chave = /document|holerite|download|arquivo|visualiz|pdf|recibo|contracheque/i
+            const links = [...new Set([...hrefs, ...soltos].map(desembrulhar))].filter((u) => /^https:\/\//i.test(u) && !ruido.test(u))
+              .sort((a, b) => Number(chave.test(b)) - Number(chave.test(a)))
+            for (const link of links.slice(0, 6)) {
+              try {
+                const r = await fetch(link, { redirect: 'follow', signal: AbortSignal.timeout(15000), headers: { 'User-Agent': 'Mozilla/5.0 (Assessor da Casa)' } })
+                const buf = await r.arrayBuffer()
+                const ehPdf = buf.byteLength > 5 && td.decode(new Uint8Array(buf.slice(0, 5))) === '%PDF-'
+                console.log('holerite link', new URL(link).host, r.status, (r.headers.get('content-type') ?? '').slice(0, 40), buf.byteLength, ehPdf)
+                if (r.ok && ehPdf && buf.byteLength < 10_000_000) { pdfLink = buf; break }
+              } catch (e) { console.log('holerite link falhou', String(e).slice(0, 160)) }
+            }
+            if (pdfLink) texto = await textoPdf(pdfLink, senhasPdf)
+            else console.log('holerite sem PDF baixável; links testados:', links.slice(0, 6).map((u) => { try { return new URL(u).host } catch { return '?' } }).join(', '))
+          }
           const corpo = `${email.subject ?? ''}\n${email.text ?? ''}`
           const tudo = `${texto}\n${corpo}`
           // Pessoa: quem encaminhou; se não der, o nome que aparece no holerite.
           let pessoa = pessoaDoEmail.get(remetente.toLowerCase()) ?? pessoaDoEmail.get(de) ?? null
           if (!pessoa) pessoa = (mb ?? []).map((x: { nome: string }) => x.nome).find((n: string) => normalizar(tudo).includes(normalizar(n))) ?? null
           const valor_liquido = acharLiquido(tudo)
-          const competencia = acharCompetencia(tudo)
+          const competencia = acharCompetencia(tudo) ?? (() => { const m = (email.subject ?? '').match(/\b(0?[1-9]|1[0-2])\s*\/\s*(20\d{2})\b/); return m ? `${m[2]}-${m[1].padStart(2, '0')}` : null })()
           const data_pagamento = acharDataPagamento(tudo)
           // Salário certo: da pessoa, pelo dia do crédito (ou "adiantamento" = dia 15).
           let receita_prevista_id: string | null = null
           if (pessoa) {
             const { data: rs } = await db.from('receitas_previstas').select('id,dia').is('excluido_em', null).eq('tipo', 'regular').eq('ativo', true).eq('pessoa', pessoa)
             if (rs?.length) {
-              const dia = data_pagamento ? Number(data_pagamento.slice(8, 10)) : /adiantamento|quinzena/i.test(tudo) ? 15 : 31
+              const dia = data_pagamento ? Number(data_pagamento.slice(8, 10)) : /\badto\b|adiantamento|quinzena/i.test(tudo) ? 15 : 31
               receita_prevista_id = [...rs].sort((a, b) => Math.abs((a.dia ?? 31) - dia) - Math.abs((b.dia ?? 31) - dia))[0].id
             }
           }
           let arquivo_path: string | null = null
-          if (pdf) {
+          const conteudo = (pdf?.content as ArrayBuffer | undefined) ?? pdfLink
+          if (conteudo) {
             const caminho = `${new Date().toISOString().slice(0, 7)}/${crypto.randomUUID()}.pdf`
-            const up = await db.storage.from('anexos').upload(caminho, pdf.content as ArrayBuffer, { contentType: 'application/pdf' })
+            const up = await db.storage.from('anexos').upload(caminho, conteudo, { contentType: 'application/pdf' })
             if (!up.error) arquivo_path = caminho
           }
           const { data: novo, error } = await db.from('holerites_recebidos').insert({
@@ -338,7 +364,7 @@ Deno.serve(async (req) => {
           const falta = [!valor_liquido && 'o valor líquido', !competencia && 'o mês', !pessoa && 'de quem é'].filter(Boolean) as string[]
           await db.from('chat_mensagens').insert({
             autor: null, tom: 'ok', ref: `holerite-email:${novo.id}`,
-            texto: `🧾 Chegou por e-mail o ${desc}${valor_liquido ? `, líquido ${brl(valor_liquido)}` : ''}.${falta.length ? ` Não consegui ler ${falta.join(', ')}: complete na conferência.` : ''} Confira para registrar a receita.`,
+            texto: `🧾 Chegou por e-mail o ${desc}${valor_liquido ? `, líquido ${brl(valor_liquido)}` : ''}.${pdfLink ? ' Baixei o PDF pelo link do e-mail.' : !pdf ? ' O e-mail veio sem o PDF e o link não baixou o arquivo.' : ''}${falta.length ? ` Não consegui ler ${falta.join(', ')}: complete na conferência.` : ''} Confira para registrar a receita.`,
             botoes: [{ rotulo: 'Conferir holerite', acao: `holerite:${novo.id}` }],
           })
           resumo.holerites++
