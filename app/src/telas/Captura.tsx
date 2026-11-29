@@ -115,7 +115,8 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome, meuId }: { ba
     for (const r of rows) if (r.lanc) lancRef.current.set(r.id, r.lanc)
     setLinhas((prev) => {
       const m = new Map(prev.map((x) => [x.id, x]))
-      for (const r of rows) m.set(r.id, r)
+      // Mensagem apagada some do chat (nos dois celulares).
+      for (const r of rows) { if (r.excluido_em) m.delete(r.id); else m.set(r.id, r) }
       const n = [...m.values()].sort((a, b) => a.id - b.id)
       cache = n
       return n
@@ -123,7 +124,7 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome, meuId }: { ba
   }
   useEffect(() => {
     let vivo = true
-    supabase.from('chat_mensagens').select('*').order('id', { ascending: false }).limit(POR_PAGINA).then(({ data }) => {
+    supabase.from('chat_mensagens').select('*').is('excluido_em', null).order('id', { ascending: false }).limit(POR_PAGINA).then(({ data }) => {
       if (!vivo || !data) return
       setTemMais(data.length === POR_PAGINA)
       rolarFim.current = true
@@ -141,7 +142,7 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome, meuId }: { ba
   async function carregarAnteriores() {
     const menor = linhas[0]?.id
     if (!menor) return
-    const { data } = await supabase.from('chat_mensagens').select('*').lt('id', menor).order('id', { ascending: false }).limit(POR_PAGINA)
+    const { data } = await supabase.from('chat_mensagens').select('*').is('excluido_em', null).lt('id', menor).order('id', { ascending: false }).limit(POR_PAGINA)
     setTemMais((data ?? []).length === POR_PAGINA)
     aplicar((data ?? []) as Linha[])
   }
