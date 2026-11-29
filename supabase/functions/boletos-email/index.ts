@@ -7,6 +7,7 @@ import 'jsr:@supabase/functions-js/edge-runtime.d.ts'
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import PostalMime from 'npm:postal-mime@2.4'
 import { extractText, getDocumentProxy } from 'npm:unpdf@1'
+import { detalharHolerite, peloTexto, resumoVariaveis } from './holerite.ts'
 
 const CORS = {
   'Access-Control-Allow-Origin': 'https://assessor-da-casa.vercel.app',
@@ -339,7 +340,13 @@ Deno.serve(async (req) => {
           // Pessoa: quem encaminhou; se não der, o nome que aparece no holerite.
           let pessoa = pessoaDoEmail.get(remetente.toLowerCase()) ?? pessoaDoEmail.get(de) ?? null
           if (!pessoa) pessoa = (mb ?? []).map((x: { nome: string }) => x.nome).find((n: string) => normalizar(tudo).includes(normalizar(n))) ?? null
-          const valor_liquido = acharLiquido(tudo)
+          // Linhas do holerite: o que é padrão CLT e o que é variável (hora extra, coparticipação...).
+          const bufPdf = (pdf?.content as ArrayBuffer | undefined) ?? pdfLink
+          let detalhe = bufPdf ? await detalharHolerite(bufPdf, senhasPdf) : null
+          detalhe ??= peloTexto(tudo)
+          const valor_liquido = acharLiquido(tudo) ?? (detalhe?.confere && detalhe.total_proventos != null && detalhe.total_descontos != null
+            ? Math.round((detalhe.total_proventos - detalhe.total_descontos) * 100) / 100 : null)
+          console.log('holerite linhas', detalhe?.itens.length ?? 0, 'confere', detalhe?.confere ?? false)
           const competencia = acharCompetencia(tudo) ?? (() => { const m = (email.subject ?? '').match(/\b(0?[1-9]|1[0-2])\s*\/\s*(20\d{2})\b/); return m ? `${m[2]}-${m[1].padStart(2, '0')}` : null })()
           const data_pagamento = acharDataPagamento(tudo)
           // Salário certo: da pessoa, pelo dia do crédito (ou "adiantamento" = dia 15).
@@ -352,7 +359,7 @@ Deno.serve(async (req) => {
             }
           }
           let arquivo_path: string | null = null
-          const conteudo = (pdf?.content as ArrayBuffer | undefined) ?? pdfLink
+          const conteudo = bufPdf
           if (conteudo) {
             const caminho = `${new Date().toISOString().slice(0, 7)}/${crypto.randomUUID()}.pdf`
             const up = await db.storage.from('anexos').upload(caminho, conteudo, { contentType: 'application/pdf' })
@@ -360,6 +367,7 @@ Deno.serve(async (req) => {
           }
           const { data: novo, error } = await db.from('holerites_recebidos').insert({
             pessoa, receita_prevista_id, competencia, valor_liquido, data_pagamento, arquivo_path,
+            itens: detalhe?.itens ?? [], total_proventos: detalhe?.total_proventos ?? null, total_descontos: detalhe?.total_descontos ?? null,
             assunto: (email.subject ?? '').slice(0, 200), remetente,
           }).select('id').single()
           if (error) throw error
@@ -368,7 +376,7 @@ Deno.serve(async (req) => {
           const falta = [!valor_liquido && 'o valor líquido', !competencia && 'o mês', !pessoa && 'de quem é'].filter(Boolean) as string[]
           await db.from('chat_mensagens').insert({
             autor: null, tom: 'ok', ref: `holerite-email:${novo.id}`,
-            texto: `🧾 Chegou por e-mail o ${desc}${valor_liquido ? `, líquido ${brl(valor_liquido)}` : ''}.${pdfLink ? ' Baixei o PDF pelo link do e-mail.' : !pdf ? ' O e-mail veio sem o PDF e o link não baixou o arquivo.' : ''}${falta.length ? ` Não consegui ler ${falta.join(', ')}: complete na conferência.` : ''} Confira para registrar a receita.`,
+            texto: `🧾 Chegou por e-mail o ${desc}${valor_liquido ? `, líquido ${brl(valor_liquido)}` : ''}.${pdfLink ? ' Baixei o PDF pelo link do e-mail.' : !pdf ? ' O e-mail veio sem o PDF e o link não baixou o arquivo.' : ''}${resumoVariaveis(detalhe)}${detalhe && !detalhe.confere && detalhe.itens.length ? ' (As linhas não bateram com o total: confira no PDF.)' : ''}${falta.length ? ` Não consegui ler ${falta.join(', ')}: complete na conferência.` : ''} Confira para registrar a receita.`,
             botoes: [{ rotulo: 'Conferir holerite', acao: `holerite:${novo.id}` }],
           })
           resumo.holerites++

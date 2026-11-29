@@ -5,6 +5,11 @@ import { enviarAnexo, hoje, linkAnexo, numero } from '../lib/dados'
 
 export type ReceitaH = { id: string; descricao: string; pessoa: string; tipo: 'regular' | 'pontual'; valor: number; conta_id: string | null; dia?: number | null; base_definida_em?: string | null }
 type Item = { descricao: string; tipo: 'acrescimo' | 'desconto'; valor: number }
+// Linha do holerite lida do PDF: provento ou desconto, e se é padrão CLT (salário, INSS, IR, adiantamento, VT, FGTS).
+export type LinhaHolerite = { codigo: string | null; descricao: string; referencia: string | null; tipo: 'provento' | 'desconto'; valor: number; padrao: boolean }
+// O que fugiu do padrão vira item variável da conferência (hora extra, coparticipação, faltas...).
+export const variaveisDoHolerite = (linhas: LinhaHolerite[] | null | undefined): Item[] =>
+  (linhas ?? []).filter((l) => !l.padrao).map((l) => ({ descricao: l.descricao, tipo: l.tipo === 'provento' ? 'acrescimo' : 'desconto', valor: Number(l.valor) }))
 type Holerite = { id: string; competencia: string; valor_liquido: number; base_na_epoca: number | null; define_base: boolean; itens: Item[]; arquivo_path: string | null }
 
 const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez']
@@ -12,7 +17,7 @@ const fmtComp = (c: string) => `${MESES[Number(c.slice(5, 7)) - 1]}/${c.slice(2,
 
 // "Recebi": registra a entrada com o valor real e, se houver, o holerite do mês.
 // Regra: o primeiro holerite de uma receita mensal define o salário-base; os seguintes servem para conferir acréscimos e descontos variáveis.
-export type SugestaoHolerite = { valor_liquido?: number | null; competencia?: string | null; data_pagamento?: string | null; itens?: Item[] }
+export type SugestaoHolerite = { valor_liquido?: number | null; competencia?: string | null; data_pagamento?: string | null; itens?: Item[]; detalhe?: LinhaHolerite[] }
 
 export function ReceberForm({ r, base, onFim, onCancelar, arquivoInicial, sugestao, arquivoPath, onConfirmado }: {
   r: ReceitaH; base: Base; onFim: () => void; onCancelar?: () => void; arquivoInicial?: File | null; sugestao?: SugestaoHolerite | null
@@ -34,6 +39,10 @@ export function ReceberForm({ r, base, onFim, onCancelar, arquivoInicial, sugest
   const diferenca = Math.round((v - Number(r.valor)) * 100) / 100
   const somaItens = itens.reduce((s, i) => s + (numero(i.valor) ?? 0) * (i.tipo === 'acrescimo' ? 1 : -1), 0)
   const naoExplicado = Math.round((diferenca - somaItens) * 100) / 100
+  const detalhe = sugestao?.detalhe ?? []
+  const [verLinhas, setVerLinhas] = useState(false)
+  // Primeiro holerite com hora extra, coparticipação etc.: a base fica sem esses itens (valor aproximado, sem recalcular INSS/IR).
+  const baseSemVariaveis = Math.round((v - somaItens) * 100) / 100
 
   async function salvar() {
     setErro('')
@@ -64,13 +73,13 @@ export function ReceberForm({ r, base, onFim, onCancelar, arquivoInicial, sugest
       const defineBase = primeiro && !!caminho
       if (caminho || itens.length) {
         const { error: e2 } = await supabase.from('holerites').upsert({
-          receita_prevista_id: r.id, competencia, valor_liquido: v, base_na_epoca: defineBase ? v : r.valor, define_base: defineBase,
+          receita_prevista_id: r.id, competencia, valor_liquido: v, base_na_epoca: defineBase ? baseSemVariaveis : r.valor, define_base: defineBase,
           itens: itens.filter((i) => i.descricao.trim() && numero(i.valor)).map((i) => ({ descricao: i.descricao.trim(), tipo: i.tipo, valor: numero(i.valor) })),
-          arquivo_path: caminho, lancamento_id: lanc.id, excluido_em: null,
+          detalhe, arquivo_path: caminho, lancamento_id: lanc.id, excluido_em: null,
         }, { onConflict: 'receita_prevista_id,competencia' })
         if (e2) throw e2
       }
-      if (defineBase) await supabase.from('receitas_previstas').update({ valor: v, base_definida_em: competencia }).eq('id', r.id)
+      if (defineBase) await supabase.from('receitas_previstas').update({ valor: baseSemVariaveis, base_definida_em: competencia }).eq('id', r.id)
       if (onConfirmado) await onConfirmado()
       onFim()
     } catch { setErro('Não foi possível registrar. Tente de novo.') } finally { setOcupado(false) }
@@ -89,15 +98,36 @@ export function ReceberForm({ r, base, onFim, onCancelar, arquivoInicial, sugest
       <label>{r.tipo === 'regular' ? `Holerite do ${r.dia === 31 ? 'último dia' : `dia ${r.dia ?? ''}`} · ${r.pessoa} (foto ou PDF)` : 'Comprovante (opcional)'}<input type="file" accept="image/*,application/pdf" onChange={(e) => setArquivo(e.target.files?.[0] ?? null)} /></label>
       {arquivo && arquivo === arquivoInicial && <p className="dica">Anexo: {arquivo.name}</p>}
       {!arquivo && arquivoPath && <p className="dica">Holerite recebido por e-mail já anexado. <button type="button" className="link" onClick={async () => { const u = await linkAnexo(arquivoPath); if (u) window.open(u, '_blank', 'noopener') }}>Ver PDF</button></p>}
-      {primeiro && <p className="dica">Primeiro holerite desta receita: o valor líquido informado passa a ser o salário-base (usado nas metas do orçamento).</p>}
-
-      {r.tipo === 'regular' && !primeiro && (
-        <>
+      {detalhe.length > 0 && (
+        <div className="holerite-linhas">
           <p className="sm">
+            {detalhe.some((l) => !l.padrao)
+              ? <><strong>Fora do padrão CLT:</strong> {detalhe.filter((l) => !l.padrao).map((l) => `${l.tipo === 'provento' ? '+' : '−'} ${l.descricao} ${brl(l.valor)}`).join(' · ')}</>
+              : <>Só itens do padrão CLT neste holerite (salário, INSS, IR, adiantamento…).</>}
+          </p>
+          <button type="button" className="link" onClick={() => setVerLinhas(!verLinhas)}>{verLinhas ? 'Esconder' : 'Ver'} todas as linhas ({detalhe.length})</button>
+          {verLinhas && (
+            <ul className="itens">
+              {detalhe.map((l, i) => (
+                <li key={i}>
+                  <div className="item-txt"><span>{l.descricao}{l.referencia ? <span className="mut sm"> · {l.referencia}</span> : null}</span>
+                    <span className={`sm ${l.padrao ? 'mut' : 'ambar'}`}>{l.padrao ? 'padrão CLT' : 'variável'}</span></div>
+                  <span className={`valor ${l.tipo === 'provento' ? 'pos' : 'neg'}`}>{l.tipo === 'provento' ? '+' : '−'}{brl(l.valor)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+      {primeiro && <p className="dica">Primeiro holerite desta receita: o valor líquido{itens.length ? ' sem os itens variáveis' : ''} passa a ser o salário-base (usado nas metas do orçamento){itens.length ? `: ${brl(baseSemVariaveis)}, aproximado` : ''}.</p>}
+
+      {r.tipo === 'regular' && (!primeiro || itens.length > 0) && (
+        <>
+          {!primeiro && <p className="sm">
             Salário-base {brl(r.valor)} · recebido {brl(v)} ·{' '}
             <strong className={diferenca > 0 ? 'verde' : diferenca < 0 ? 'vermelho' : ''}>{diferenca === 0 ? 'igual à base' : `${diferenca > 0 ? '+' : '−'}${brl(Math.abs(diferenca))}`}</strong>
-          </p>
-          {diferenca !== 0 && <p className="mut sm">Opcional: explique a diferença com os itens variáveis do holerite (hora extra, coparticipação do plano de saúde…).</p>}
+          </p>}
+          {!primeiro && diferenca !== 0 && <p className="mut sm">Opcional: explique a diferença com os itens variáveis do holerite (hora extra, coparticipação do plano de saúde…).</p>}
           {itens.map((it, i) => (
             <div key={i} className="item-var">
               <select aria-label="Tipo" value={it.tipo} onChange={(e) => setItens(itens.map((x, j) => j === i ? { ...x, tipo: e.target.value as Item['tipo'] } : x))}>
@@ -109,7 +139,7 @@ export function ReceberForm({ r, base, onFim, onCancelar, arquivoInicial, sugest
             </div>
           ))}
           <button type="button" className="link" onClick={() => setItens([...itens, { descricao: '', tipo: diferenca >= 0 ? 'acrescimo' : 'desconto', valor: '' }])}>+ Item variável</button>
-          {itens.length > 0 && Math.abs(naoExplicado) >= 0.01 && <p className="mut sm">Ainda sem explicação: {brl(naoExplicado)}</p>}
+          {!primeiro && itens.length > 0 && Math.abs(naoExplicado) >= 0.01 && <p className="mut sm">Ainda sem explicação: {brl(naoExplicado)}</p>}
         </>
       )}
       {erro && <p className="erro">{erro}</p>}
@@ -150,7 +180,7 @@ export function HistoricoHolerites({ receitaId }: { receitaId: string }) {
   )
 }
 
-export type HoleriteRecebido = { id: string; pessoa: string | null; receita_prevista_id: string | null; competencia: string | null; valor_liquido: number | null; data_pagamento: string | null; arquivo_path: string | null; assunto: string | null; status: string }
+export type HoleriteRecebido = { id: string; pessoa: string | null; receita_prevista_id: string | null; competencia: string | null; valor_liquido: number | null; data_pagamento: string | null; arquivo_path: string | null; assunto: string | null; status: string; itens?: LinhaHolerite[] }
 // O assunto costuma trazer o mês ("HOLERITE ADTO 07/2026") e se é adiantamento: completa o que o PDF não deu.
 export function pistasDoAssunto(assunto: string | null) {
   const a = assunto ?? ''
@@ -203,7 +233,7 @@ export function HoleritesRecebidos({ receitas, base, onMudou }: { receitas: Rece
                     </select>
                   </label>
                   {r ? <ReceberForm key={r.id} r={r} base={base} arquivoPath={h.arquivo_path}
-                    sugestao={{ valor_liquido: h.valor_liquido, competencia: comp, data_pagamento: h.data_pagamento ?? (comp && pistas.adiantamento ? `${comp}-15` : null) }}
+                    sugestao={{ valor_liquido: h.valor_liquido, competencia: comp, data_pagamento: h.data_pagamento ?? (comp && pistas.adiantamento ? `${comp}-15` : null), detalhe: h.itens ?? [], itens: variaveisDoHolerite(h.itens) }}
                     onConfirmado={() => marcarHolerite(h.id, 'confirmado')}
                     onFim={() => { setAberto(null); carregar(); onMudou() }} onCancelar={() => setAberto(null)} />
                     : <NovoSalario pessoa={h.pessoa} dia={diaEsperado} valor={h.valor_liquido} membros={base.membros.map((m) => m.nome)}
