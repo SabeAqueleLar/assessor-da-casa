@@ -42,14 +42,14 @@ class Imap {
   async cmd(c: string) {
     const tag = `A${++this.n}`
     await this.conn.write(te.encode(`${tag} ${c}\r\n`))
-    const linhas: string[] = [], literais: Uint8Array[] = []
+    const linhas: string[] = [], literais: Uint8Array[] = [], pares: { linha: string; literal: Uint8Array }[] = []
     for (;;) {
       let l = await this.linha()
       const lit = l.match(/\{(\d+)\}$/)
-      if (lit) { literais.push(await this.bytes(Number(lit[1]))); l += await this.linha() }
+      if (lit) { const b = await this.bytes(Number(lit[1])); literais.push(b); pares.push({ linha: l, literal: b }); l += await this.linha() }
       if (l.startsWith(tag + ' ')) {
         if (!l.startsWith(tag + ' OK')) throw new Error(`IMAP: ${l.slice(0, 120)}`)
-        return { linhas, literais }
+        return { linhas, literais, pares }
       }
       linhas.push(l)
     }
@@ -111,6 +111,12 @@ export function acharBoleto(texto: string): Boleto | null {
   }
   return null
 }
+export function acharValor(texto: string): number | null {
+  const m = texto.replace(/\s+/g, ' ').match(/(valor|total)[^0-9]{0,40}R\$\s*([\d.]{1,9},\d{2})/i)
+  if (!m) return null
+  const n = Number(m[2].replace(/\./g, '').replace(',', '.'))
+  return n > 0 ? n : null
+}
 export function acharVencimento(texto: string): string | null {
   const m = texto.match(/venc[a-z]*\.?[^0-9]{0,40}(\d{2})\/(\d{2})\/(\d{4})/i)
   return m ? `${m[3]}-${m[2]}-${m[1]}` : null
@@ -131,12 +137,16 @@ const normalizar = (t: string) => t.toLowerCase().normalize('NFD').replace(/[̀-
 const brl = (n: number) => n.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
 const ddmm = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`
 
-export async function textoPdf(buf: ArrayBuffer) {
-  try {
-    const pdf = await getDocumentProxy(new Uint8Array(buf))
-    const { text } = await extractText(pdf, { mergePages: true })
-    return Array.isArray(text) ? text.join('\n') : text
-  } catch { return '' }   // PDF protegido por senha ou só imagem
+// Lê o texto do PDF; se for protegido, tenta as senhas guardadas no segredo BOLETO_SENHAS (separadas por vírgula).
+export async function textoPdf(buf: ArrayBuffer, senhas: string[] = []) {
+  for (const password of [undefined, ...senhas]) {
+    try {
+      const pdf = await getDocumentProxy(new Uint8Array(buf.slice(0)), password ? { password } : {})
+      const { text } = await extractText(pdf, { mergePages: true })
+      return Array.isArray(text) ? text.join('\n') : text
+    } catch { /* senha errada, protegido ou só imagem: tenta a próxima */ }
+  }
+  return ''
 }
 
 // Autenticação do remetente (o Gmail registra o resultado de DKIM/SPF/DMARC no cabeçalho).
@@ -173,6 +183,7 @@ Deno.serve(async (req) => {
     quem = a.user.id
   }
 
+  const senhasPdf = (Deno.env.get('BOLETO_SENHAS') ?? '').split(',').map((x) => x.trim()).filter(Boolean)
   const usuario = Deno.env.get('GMAIL_USUARIO'), senha = (Deno.env.get('GMAIL_SENHA_APP') ?? '').replace(/\s+/g, '')
   if (!usuario || !senha) return json({ erro: 'sem_credenciais' }, 500)
 
@@ -190,8 +201,24 @@ Deno.serve(async (req) => {
     await imap.abrir()
     await imap.cmd(`LOGIN "${usuario}" "${senha}"`)
     await imap.cmd('SELECT INBOX')
-    const busca = await imap.cmd('UID SEARCH UNSEEN')
-    const uids = (busca.linhas.find((l) => l.startsWith('* SEARCH')) ?? '').replace('* SEARCH', '').trim().split(/\s+/).filter(Boolean).slice(0, 15)
+    // Busca os e-mails dos últimos 10 dias (lidos ou não: abrir o e-mail no celular não pode fazer o boleto se perder)
+    // e processa só os que ainda não estão em emails_processados, pelo Message-ID.
+    const d = new Date(Date.now() - 10 * 864e5)
+    const MES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+    const busca = await imap.cmd(`UID SEARCH SINCE ${d.getUTCDate()}-${MES[d.getUTCMonth()]}-${d.getUTCFullYear()}`)
+    const todos = (busca.linhas.find((l) => l.startsWith('* SEARCH')) ?? '').replace('* SEARCH', '').trim().split(/\s+/).filter(Boolean)
+    let uids: string[] = []
+    if (todos.length) {
+      const cab = await imap.cmd(`UID FETCH ${todos.join(',')} (UID BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)])`)
+      const ids = cab.pares.map((p) => ({ uid: p.linha.match(/UID (\d+)/)?.[1] ?? '', mid: td.decode(p.literal).match(/message-id:\s*(<[^>\r\n]+>)/i)?.[1] ?? null })).filter((x) => x.uid)
+      const conhecidos = new Set<string>()
+      const mids = ids.map((x) => x.mid).filter(Boolean) as string[]
+      for (let i = 0; i < mids.length; i += 100) {
+        const { data } = await db.from('emails_processados').select('message_id').in('message_id', mids.slice(i, i + 100))
+        for (const r of data ?? []) conhecidos.add(r.message_id)
+      }
+      uids = ids.filter((x) => !x.mid || !conhecidos.has(x.mid)).map((x) => x.uid).slice(0, 15)
+    }
 
     for (const uid of uids) {
       resumo.lidos++
@@ -216,12 +243,16 @@ Deno.serve(async (req) => {
         const pdfs = (email.attachments ?? []).filter((a) => a.mimeType === 'application/pdf' || /\.pdf$/i.test(a.filename ?? ''))
         let boleto: Boleto | null = null, textoUsado = '', pdfBoleto: (typeof pdfs)[number] | null = null
         for (const a of pdfs) {
-          const t = await textoPdf(a.content as ArrayBuffer)
+          const t = await textoPdf(a.content as ArrayBuffer, senhasPdf)
           const b = acharBoleto(t)
           if (b) { boleto = b; textoUsado = t; pdfBoleto = a; break }
         }
-        const corpoTxt = `${email.subject ?? ''}\n${email.text ?? (email.html ?? '').replace(/<[^>]+>/g, ' ')}`
-        if (!boleto) { const b = acharBoleto(corpoTxt); if (b) { boleto = b; textoUsado = corpoTxt; pdfBoleto = pdfs[0] ?? null } }
+        // Texto e HTML do e-mail (o código às vezes só aparece na versão HTML).
+        const html = (email.html ?? '').replace(/<(style|script)[\s\S]*?<\/\1>/gi, ' ').replace(/<br\s*\/?>|<\/(p|div|tr|td|li)>/gi, '\n').replace(/<[^>]+>/g, ' ')
+          .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
+        const corpoTxt = `${email.subject ?? ''}\n${email.text ?? ''}\n${html}`
+        if (!boleto) { const b = acharBoleto(corpoTxt); if (b) { boleto = b; textoUsado = corpoTxt } }
+        pdfBoleto ??= pdfs[0] ?? null   // guarda o PDF mesmo quando não deu para ler o código
 
         const pareceBoleto = /boleto|fatura|conta|cobran|vencimento|pagamento/i.test(`${email.subject} ${pdfs.map((p) => p.filename).join(' ')}`)
         if (!boleto && !(pdfs.length && pareceBoleto)) {
@@ -235,7 +266,7 @@ Deno.serve(async (req) => {
         const vencimento = boleto?.vencimento ?? acharVencimento(textoTudo)
         const pix = acharPix(textoTudo)
         const alertas: string[] = []
-        if (!boleto) alertas.push('Não consegui ler o código do boleto (PDF protegido ou imagem). Confira valor e código.')
+        if (!boleto) alertas.push(pdfs.length ? 'Não consegui ler o código do boleto: o PDF tem senha ou é imagem. Abra o boleto anexado e confira valor e código.' : 'O e-mail não trouxe o código do boleto nem o PDF. Baixe a fatura pelo link do e-mail e encaminhe o PDF, ou cole o código em Editar.')
         if (!vencimento) alertas.push('Vencimento não encontrado: confira a data.')
 
         // Anexa o PDF do boleto.
@@ -272,7 +303,7 @@ Deno.serve(async (req) => {
         }
 
         const dados = {
-          valor: boleto?.valor ?? null, linha_digitavel: boleto?.linha ?? null, boleto_path,
+          valor: boleto?.valor ?? acharValor(textoTudo), linha_digitavel: boleto?.linha ?? null, boleto_path,
           beneficiario: ben.nome, beneficiario_doc: ben.doc, pix_copia_cola: pix, origem: 'email', alerta: alertas.join(' ') || null,
         }
         let vencId: string | null = null

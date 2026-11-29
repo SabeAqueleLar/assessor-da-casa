@@ -40,7 +40,7 @@ export default function PagamentosMes({ base }: { base: Base }) {
     }
     // Tudo o que está no grupo Custos fixos aparece no mês, mesmo sem valor e vencimento informados.
     const fixos = base.grupos.filter((x) => /custos? fixos?/i.test(x.nome)).map((x) => x.id)
-    for (const c of base.categorias.filter((x) => x.tipo === 'despesa' && x.grupo_id && fixos.includes(x.grupo_id))) {
+    for (const c of base.categorias.filter((x) => x.tipo === 'despesa' && x.conta_mensal !== false && x.grupo_id && fixos.includes(x.grupo_id))) {
       if ((v.data ?? []).some((x) => x.categoria_id === c.id)) continue
       const lancs = (g.data ?? []).filter((x) => x.categoria_id === c.id)
       if (lancs.length) {
