@@ -100,17 +100,40 @@ function lerArrecadacao(d: string): Boleto | null {
   const valor = d[2] === '6' || d[2] === '8' ? Number(barras.slice(4, 15)) / 100 : null
   return { linha: d, tipo: 'arrecadacao', valor: valor || null, vencimento: null }
 }
-export function acharBoleto(texto: string): Boleto | null {
-  const candidatos = texto.match(/[\d][\d.\s-]{40,80}[\d]/g) ?? []
+export function acharBoletos(texto: string): Boleto[] {
+  const candidatos = texto.match(/[\d][\d.\s-]{40,200}[\d]/g) ?? []
+  const achados: Boleto[] = []
   for (const c of candidatos) {
     const d = so(c)
-    for (const tam of [47, 48]) for (let i = 0; i + tam <= d.length; i++) {
-      const b = tam === 47 ? lerBancario(d.slice(i, i + tam)) : lerArrecadacao(d.slice(i, i + tam))
-      if (b) return b
+    for (let i = 0; i < d.length; i++) {
+      for (const tam of [48, 47]) {
+        if (i + tam > d.length) continue
+        const b = tam === 47 ? lerBancario(d.slice(i, i + tam)) : lerArrecadacao(d.slice(i, i + tam))
+        if (b) { if (!achados.some((x) => x.linha === b.linha)) achados.push(b); i += tam - 1; break }
+      }
     }
   }
-  return null
+  return achados
 }
+const fmtValor = (n: number) => n.toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.')
+// Um PDF pode trazer mais de um código (ex.: conta do mês + aviso de débito da conta anterior).
+// Fica o principal: o valor que mais aparece no documento; código de "aviso de débito" fica por último.
+export function escolherBoleto(lista: Boleto[], texto: string): { principal: Boleto | null; outros: Boleto[] } {
+  if (lista.length <= 1) return { principal: lista[0] ?? null, outros: [] }
+  const avisos = [...texto.matchAll(/aviso\s*n[º°o.:]*\s*(\d{6,})/gi)].map((m) => m[1])
+  const plano = texto.replace(/\s+/g, ' ')
+  const nota = (b: Boleto) => {
+    const vezes = b.valor ? plano.split(fmtValor(b.valor)).length - 1 : 0
+    const ehAviso = avisos.some((a) => b.linha.includes(a)) || (b.tipo === 'arrecadacao' && avisos.some((a) => barrasArrecadacao(b.linha).includes(a)))
+    return vezes - (ehAviso ? 1000 : 0)
+  }
+  const ordenados = [...lista].map((b, i) => ({ b, n: nota(b), i })).sort((x, y) => y.n - x.n || y.i - x.i)
+  return { principal: ordenados[0].b, outros: ordenados.slice(1).map((x) => x.b) }
+}
+export const barrasArrecadacao = (l: string) => [0, 1, 2, 3].map((b) => l.slice(b * 12, b * 12 + 11)).join('')
+// Mesma conta (ex.: mesma matrícula de água): código da empresa + final do código de barras.
+export const contaArrecadacao = (l: string) => { const b = barrasArrecadacao(l); return `${b.slice(15, 19)}:${b.slice(-11)}` }
+export function acharBoleto(texto: string): Boleto | null { return escolherBoleto(acharBoletos(texto), texto).principal }
 export function acharValor(texto: string): number | null {
   const m = texto.replace(/\s+/g, ' ').match(/(valor|total)[^0-9]{0,40}R\$\s*([\d.]{1,9},\d{2})/i)
   if (!m) return null
@@ -133,7 +156,7 @@ export function acharPix(texto: string) {
   const m = texto.replace(/\s+/g, '').match(/000201[0-9A-Za-z.\-_@:/*]{20,500}?6304[0-9A-F]{4}/)
   return m?.[0] ?? null
 }
-const normalizar = (t: string) => t.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim()
+const normalizar = (t: string) => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim()
 const brl = (n: number) => n.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
 const ddmm = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`
 
@@ -192,6 +215,9 @@ Deno.serve(async (req) => {
     db.from('regras').select('padrao,tipo_match,categoria_id').is('excluido_em', null),
     db.from('contas_fixas').select('id,descricao,categoria_id').is('excluido_em', null),
   ])
+  const { data: cats } = await db.from('categorias').select('id,nome').is('excluido_em', null).eq('tipo', 'despesa')
+  // "Água setembro" no assunto: categoria Água.
+  const catPeloNome = (alvo: string) => (cats ?? []).filter((c) => normalizar(c.nome).length >= 4 && alvo.includes(normalizar(c.nome))).sort((a, b) => b.nome.length - a.nome.length)[0]?.id ?? null
   const permitidos = new Set([...(mb ?? []), ...(cv ?? [])].map((x: { email: string }) => x.email.toLowerCase()))
 
   const imap = new Imap()
@@ -241,11 +267,11 @@ Deno.serve(async (req) => {
 
         // Procura o boleto: primeiro nos PDFs, depois no texto do e-mail.
         const pdfs = (email.attachments ?? []).filter((a) => a.mimeType === 'application/pdf' || /\.pdf$/i.test(a.filename ?? ''))
-        let boleto: Boleto | null = null, textoUsado = '', pdfBoleto: (typeof pdfs)[number] | null = null
+        let boleto: Boleto | null = null, textoUsado = '', pdfBoleto: (typeof pdfs)[number] | null = null, outrosCodigos: Boleto[] = []
         for (const a of pdfs) {
           const t = await textoPdf(a.content as ArrayBuffer, senhasPdf)
-          const b = acharBoleto(t)
-          if (b) { boleto = b; textoUsado = t; pdfBoleto = a; break }
+          const { principal, outros } = escolherBoleto(acharBoletos(t), t)
+          if (principal) { boleto = principal; outrosCodigos = outros; textoUsado = t; pdfBoleto = a; break }
         }
         // Texto e HTML do e-mail (o código às vezes só aparece na versão HTML).
         const html = (email.html ?? '').replace(/<(style|script)[\s\S]*?<\/\1>/gi, ' ').replace(/<br\s*\/?>|<\/(p|div|tr|td|li)>/gi, '\n').replace(/<[^>]+>/g, ' ')
@@ -263,11 +289,22 @@ Deno.serve(async (req) => {
         const ben = acharBeneficiario(textoTudo)
         const assunto = (email.subject ?? '').replace(/^\s*((fwd?|enc|res|re|tr)\s*:\s*)+/i, '').trim()
         const descricao = (ben.nome ?? assunto ?? 'Boleto').slice(0, 60) || 'Boleto'
-        const vencimento = boleto?.vencimento ?? acharVencimento(textoTudo)
+        // Conta de consumo (água, luz, gás) sem a palavra "vencimento" legível: usa o dia de vencimento
+        // das contas anteriores da mesma matrícula para achar a data certa no documento.
+        let anterior: { vencimento: string; categoria_id: string | null; descricao: string } | null = null
+        if (boleto?.tipo === 'arrecadacao') {
+          const { data: hist } = await db.from('vencimentos').select('vencimento,categoria_id,descricao,linha_digitavel').is('excluido_em', null)
+            .like('linha_digitavel', '8%').order('vencimento', { ascending: false }).limit(60)
+          anterior = (hist ?? []).find((h) => h.linha_digitavel !== boleto!.linha && contaArrecadacao(h.linha_digitavel) === contaArrecadacao(boleto!.linha)) ?? null
+        }
+        const datasTexto = [...textoTudo.matchAll(/\b(\d{2})\/(\d{2})\/(\d{4})\b/g)].map((m) => `${m[3]}-${m[2]}-${m[1]}`)
+        const pelaConta = anterior ? datasTexto.filter((d) => d.slice(8) === anterior!.vencimento.slice(8) && d > anterior!.vencimento).sort()[0] ?? null : null
+        const vencimento = boleto?.vencimento ?? pelaConta ?? acharVencimento(textoTudo)
         const pix = acharPix(textoTudo)
         const alertas: string[] = []
         if (!boleto) alertas.push(pdfs.length ? 'Não consegui ler o código do boleto: o PDF tem senha ou é imagem. Abra o boleto anexado e confira valor e código.' : 'O e-mail não trouxe o código do boleto nem o PDF. Baixe a fatura pelo link do e-mail e encaminhe o PDF, ou cole o código em Editar.')
         if (!vencimento) alertas.push('Vencimento não encontrado: confira a data.')
+        for (const o of outrosCodigos) if (o.valor && o.valor !== boleto?.valor) alertas.push(`O documento também traz um código de ${brl(o.valor)} (provável aviso de conta anterior em aberto). Confira se ela já está paga.`)
 
         // Anexa o PDF do boleto.
         let boleto_path: string | null = null
@@ -315,7 +352,7 @@ Deno.serve(async (req) => {
           const fixa = (fixas ?? []).find((x) => normalizar(x.descricao).split(' ').some((p) => p.length >= 4 && alvo.includes(p)))
           const { data: novo, error } = await db.from('vencimentos').insert({
             ...dados, descricao, vencimento: venc, status: 'aberta',
-            categoria_id: regra?.categoria_id ?? fixa?.categoria_id ?? null,
+            categoria_id: regra?.categoria_id ?? fixa?.categoria_id ?? anterior?.categoria_id ?? catPeloNome(alvo),
           }).select('id').single()
           if (error) throw error
           vencId = novo.id
