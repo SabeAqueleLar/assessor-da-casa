@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Base, SugestaoIa } from '../lib/dados'
-import { acharRegra, enviarAnexo, fmtData, hoje, iaInterpretar, normalizar, numero, somarMeses, ORIGENS } from '../lib/dados'
+import { acharRegra, enviarAnexo, fmtData, hoje, iaInterpretar, linkAnexo, normalizar, numero, somarMeses, ORIGENS } from '../lib/dados'
 import CartaoChat from './CartaoChat'
 import type { Campo, LancChat, Rascunho } from './CartaoChat'
 import FormLancamento from './FormLancamento'
@@ -43,15 +43,34 @@ function receitaProvavel(lista: ReceitaH[], funcionario: string | null, meuNome:
 }
 
 type Botao = { rotulo: string; acao: string }
-type Msg = { id: number; de: 'eu' | 'assessor'; texto?: string; imagem?: string; arquivo?: string; audio?: boolean; digitando?: boolean; tom?: 'ok' | 'erro'; lanc?: boolean; botoes?: Botao[] }
+// Mensagem salva no banco (tabela chat_mensagens), compartilhada entre os dois. autor nulo = Assessor.
+export type Linha = {
+  id: number; autor: string | null; texto: string | null; audio: boolean; anexo_path: string | null; anexo_nome: string | null
+  lanc: LancChat | null; botoes: Botao[] | null; tom: string | null; criado_em: string; excluido_em: string | null
+}
+type NovaMsg = { de?: 'assessor'; texto?: string | null; tom?: string; botoes?: Botao[]; lanc?: LancChat }
 
-// Conversa guardada enquanto o app está aberto (troca de aba não apaga).
-let conversa: Msg[] = []
-let proximoId = 1
-const lancs = new Map<number, LancChat>()
-let pergunta: { msgId: number; campo: 'valor' | 'categoria' | 'cartao' } | null = null
+// Cache enquanto o app está aberto: trocar de aba não recarrega tudo.
+let cache: Linha[] = []
+const lancCache = new Map<number, LancChat>()
+const POR_PAGINA = 50
+const ehImagem = (p: string | null) => !!p && /\.(jpe?g|png|webp|gif|heic|heif)$/i.test(p)
 
-export default function Captura({ base, iaAtiva, onSalvo, meuNome }: { base: Base; iaAtiva: boolean; onSalvo: () => void; meuNome: string }) {
+function rotuloDia(dia: string) {
+  const d = new Date(), iso = (x: Date) => `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`
+  if (dia === iso(d)) return 'Hoje'
+  d.setDate(d.getDate() - 1)
+  if (dia === iso(d)) return 'Ontem'
+  return `${dia.slice(8, 10)}/${dia.slice(5, 7)}${dia.slice(0, 4) !== String(new Date().getFullYear()) ? '/' + dia.slice(0, 4) : ''}`
+}
+
+function AnexoImg({ caminho }: { caminho: string }) {
+  const [url, setUrl] = useState<string | null>(null)
+  useEffect(() => { linkAnexo(caminho).then(setUrl).catch(() => setUrl(null)) }, [caminho])
+  return url ? <img src={url} alt="Anexo enviado" /> : <span className="arq">🖼️ Imagem</span>
+}
+
+export default function Captura({ base, iaAtiva, onSalvo, meuNome, meuId }: { base: Base; iaAtiva: boolean; onSalvo: () => void; meuNome: string; meuId: string }) {
   const [texto, setTexto] = useState('')
   const [arquivo, setArquivo] = useState<File | null>(null)
   const [previa, setPrevia] = useState<string | null>(null)
@@ -62,7 +81,16 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome }: { base: Bas
   const [dica, setDica] = useState('')
   const [lendo, setLendo] = useState(false)
   const [menu, setMenu] = useState(false)
-  const [msgs, setMsgs] = useState<Msg[]>(conversa)
+  const [linhas, setLinhas] = useState<Linha[]>(cache)
+  const [digitando, setDigitando] = useState(false)
+  const [temMais, setTemMais] = useState(false)
+  const [selecionada, setSelecionada] = useState<number | null>(null)
+  const [buscando, setBuscando] = useState(false)
+  const [termo, setTermo] = useState('')
+  const [achados, setAchados] = useState<Linha[] | null>(null)
+  const lancRef = useRef(lancCache)
+  const fila = useRef<Promise<unknown>>(Promise.resolve())
+  const rolarFim = useRef(true)
   const [etapa, setEtapa] = useState<Etapa>({ modo: 'captura' })
   const rec = useRef<Reconhecedor | null>(null)
   const fala = useRef('')
@@ -77,10 +105,85 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome }: { base: Bas
   const [receitaId, setReceitaId] = useState('')
   const ultimaSugestao = useRef<SugestaoIa | null>(null)
   const temVoz = !!construtorVoz()
-  const [, setVersao] = useState(0)
-  const redesenhar = () => setVersao((v) => v + 1)
 
-  useEffect(() => { conversa = msgs; fimRef.current?.scrollIntoView({ block: 'end' }) }, [msgs, etapa])
+  // ---------- conversa no banco: carrega, recebe em tempo real e grava em ordem
+  function aplicar(rows: Linha[]) {
+    for (const r of rows) if (r.lanc) lancRef.current.set(r.id, r.lanc)
+    setLinhas((prev) => {
+      const m = new Map(prev.map((x) => [x.id, x]))
+      for (const r of rows) m.set(r.id, r)
+      const n = [...m.values()].sort((a, b) => a.id - b.id)
+      cache = n
+      return n
+    })
+  }
+  useEffect(() => {
+    let vivo = true
+    supabase.from('chat_mensagens').select('*').order('id', { ascending: false }).limit(POR_PAGINA).then(({ data }) => {
+      if (!vivo || !data) return
+      setTemMais(data.length === POR_PAGINA)
+      rolarFim.current = true
+      aplicar(data as Linha[])
+    })
+    const canal = supabase.channel('chat-casa')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'chat_mensagens' }, (p) => {
+        if (p.new && (p.new as Linha).id) { rolarFim.current = true; aplicar([p.new as Linha]) }
+      })
+      .subscribe()
+    return () => { vivo = false; supabase.removeChannel(canal) }
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (rolarFim.current) fimRef.current?.scrollIntoView({ block: 'end' }); rolarFim.current = false }, [linhas, etapa, digitando])
+
+  async function carregarAnteriores() {
+    const menor = linhas[0]?.id
+    if (!menor) return
+    const { data } = await supabase.from('chat_mensagens').select('*').lt('id', menor).order('id', { ascending: false }).limit(POR_PAGINA)
+    setTemMais((data ?? []).length === POR_PAGINA)
+    aplicar((data ?? []) as Linha[])
+  }
+
+  // Grava mensagens em fila, para a ordem da conversa ficar certa.
+  function inserir(campos: Partial<Linha>): Promise<number> {
+    const tarefa = fila.current.then(async () => {
+      const { data, error } = await supabase.from('chat_mensagens').insert(campos).select('*').single()
+      if (error || !data) throw error ?? new Error('sem retorno')
+      rolarFim.current = true
+      aplicar([data as Linha])
+      return (data as Linha).id
+    })
+    fila.current = tarefa.catch(() => undefined)
+    return tarefa
+  }
+  const add = (m: NovaMsg) => { setDigitando(false); return inserir({ autor: null, texto: m.texto ?? null, tom: m.tom ?? null, botoes: m.botoes ?? null, lanc: m.lanc ?? null }).catch(() => 0) }
+  // Atualiza o cartão de lançamento no banco (os dois celulares veem a mudança).
+  function sync(id: number) {
+    const l = lancRef.current.get(id)
+    if (!l) return
+    const copia = JSON.parse(JSON.stringify(l)) as LancChat
+    setLinhas((prev) => { const n = prev.map((x) => (x.id === id ? { ...x, lanc: copia } : x)); cache = n; return n })
+    fila.current = fila.current.then(() => supabase.from('chat_mensagens').update({ lanc: copia }).eq('id', id)).catch(() => undefined)
+  }
+  function perguntaAtual() {
+    let achado: { msgId: number; campo: 'valor' | 'categoria' | 'cartao' } | null = null
+    for (const [id, l] of lancRef.current) {
+      if (l.estado === 'pendente' && l.aberta && l.falta && l.autor === meuId && (!achado || id > achado.msgId)) achado = { msgId: id, campo: l.falta as 'valor' | 'categoria' | 'cartao' }
+    }
+    return achado
+  }
+  async function apagarMensagem(id: number) {
+    setSelecionada(null)
+    const quando = new Date().toISOString()
+    await supabase.from('chat_mensagens').update({ excluido_em: quando }).eq('id', id).eq('autor', meuId)
+    aplicar(linhas.filter((x) => x.id === id).map((x) => ({ ...x, excluido_em: quando })))
+  }
+  async function buscar(e?: React.FormEvent) {
+    e?.preventDefault()
+    const t = termo.trim().replace(/[%,()*]/g, ' ')
+    if (!t) { setAchados(null); return }
+    const { data } = await supabase.from('chat_mensagens').select('*').is('excluido_em', null)
+      .or(`texto.ilike.*${t}*,lanc->r->>descricao.ilike.*${t}*`).order('id', { ascending: false }).limit(40)
+    setAchados((data ?? []) as Linha[])
+  }
   useEffect(() => {
     if (!arquivo || !arquivo.type.startsWith('image/')) { setPrevia(null); return }
     const u = URL.createObjectURL(arquivo); setPrevia(u)
@@ -94,7 +197,6 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome }: { base: Bas
     return () => clearInterval(t)
   }, [gravando])
 
-  const add = (m: Omit<Msg, 'id'>) => setMsgs((v) => [...v.filter((x) => !x.digitando), { ...m, id: proximoId++ }])
 
   // ---------- áudio estilo WhatsApp: segure para gravar, solte para enviar, deslize para a esquerda para cancelar
   function iniciarGravacao(e: React.PointerEvent<HTMLButtonElement>) {
@@ -153,8 +255,10 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome }: { base: Bas
 
   // ---------- lançamento dentro do chat
   const nomeCat = (id: string | null) => base.categorias.find((c) => c.id === id)?.nome ?? ''
-  const addId = (m: Omit<Msg, 'id'>) => { const id = proximoId++; setMsgs((v) => [...v.filter((x) => !x.digitando), { ...m, id }]); return id }
-  const tirarBotoes = (id: number) => setMsgs((v) => v.map((m) => (m.id === id ? { ...m, botoes: undefined } : m)))
+  const tirarBotoes = (id: number) => {
+    setLinhas((prev) => prev.map((x) => (x.id === id ? { ...x, botoes: null } : x)))
+    fila.current = fila.current.then(() => supabase.from('chat_mensagens').update({ botoes: null }).eq('id', id)).catch(() => undefined)
+  }
 
   function rascunhoDe(r: SugestaoIa, anexo_path: string | null): Rascunho {
     const tipo = r.tipo === 'receita' ? 'receita' : 'despesa'
@@ -170,7 +274,7 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome }: { base: Bas
   }
   const faltando = (r: Rascunho) => (!r.valor ? 'valor' : !r.categoria_id ? 'categoria' : r.origem === 'cartao' && r.tipo === 'despesa' && !r.cartao_id ? 'cartao' : null)
 
-  function linhas(r: Rascunho) {
+  function linhasDe(r: Rascunho) {
     const ehCartao = r.origem === 'cartao' && r.tipo === 'despesa'
     const n = ehCartao ? r.parcelas : 1
     const v = r.valor ?? 0
@@ -200,24 +304,23 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome }: { base: Bas
 
   // Confere o que falta; se estiver completo, lança.
   async function avancar(msgId: number, ignorarDuplicado = false) {
-    const l = lancs.get(msgId)
+    const l = lancRef.current.get(msgId)
     if (!l || l.estado !== 'pendente') return
     const falta = faltando(l.r)
-    l.falta = falta; redesenhar()
+    l.falta = falta; sync(msgId)
     if (falta) {
-      pergunta = { msgId, campo: falta }
+      l.aberta = true; sync(msgId)
       add({ de: 'assessor', texto: falta === 'valor' ? 'Qual foi o valor?' : falta === 'categoria' ? 'Em qual categoria entra? Toque em "Categoria?" acima ou escreva o nome.' : 'Em qual cartão? Toque em "Qual cartão?" acima.' })
       return
     }
-    pergunta = null
     if (!ignorarDuplicado) {
       const dup = await duplicado(l.r)
       if (dup) { add({ de: 'assessor', texto: dup, botoes: [{ rotulo: 'Lançar mesmo assim', acao: `dup-sim:${msgId}` }, { rotulo: 'Não lançar', acao: `dup-nao:${msgId}` }] }); return }
     }
-    l.estado = 'salvando'; redesenhar()
-    const { data, error } = await supabase.from('lancamentos').insert(linhas(l.r)).select('id')
-    if (error) { l.estado = 'pendente'; redesenhar(); add({ de: 'assessor', texto: 'Não consegui salvar. Verifique a conexão e toque em qualquer informação para tentar de novo.', tom: 'erro' }); return }
-    l.ids = (data ?? []).map((x: { id: string }) => x.id); l.estado = 'salvo'; l.falta = null; redesenhar()
+    l.estado = 'salvando'; sync(msgId)
+    const { data, error } = await supabase.from('lancamentos').insert(linhasDe(l.r)).select('id')
+    if (error) { l.estado = 'pendente'; sync(msgId); add({ de: 'assessor', texto: 'Não consegui salvar. Verifique a conexão e toque em qualquer informação para tentar de novo.', tom: 'erro' }); return }
+    l.ids = (data ?? []).map((x: { id: string }) => x.id); l.estado = 'salvo'; l.falta = null; sync(msgId)
     if (l.r.duvida) add({ de: 'assessor', texto: `Lancei em ${nomeCat(l.r.categoria_id)}, mas fiquei na dúvida. Se não for, toque na categoria para trocar.` })
     onSalvo()
   }
@@ -237,11 +340,11 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome }: { base: Bas
     return { tipo, valor, descricao: lugar ? lugar.charAt(0).toUpperCase() + lugar.slice(1) : 'Comprovante', estabelecimento: lugar || null, data, categoria: cat?.nome ?? null, origem, duvida: false }
   }
 
-  async function iniciarLanc(r: SugestaoIa, arq: File | null) {
-    let anexo_path: string | null = null
-    if (arq) { try { anexo_path = await enviarAnexo(arq) } catch { add({ de: 'assessor', texto: 'Não consegui guardar o anexo, mas sigo com o lançamento.', tom: 'erro' }) } }
-    const id = addId({ de: 'assessor', lanc: true })
-    lancs.set(id, { r: rascunhoDe(r, anexo_path), ids: [], estado: 'pendente' })
+  async function iniciarLanc(r: SugestaoIa, anexo_path: string | null) {
+    const l: LancChat = { r: rascunhoDe(r, anexo_path), ids: [], estado: 'pendente', autor: meuId }
+    const id = await add({ lanc: l })
+    if (!id) return
+    lancRef.current.set(id, l)
     await avancar(id)
   }
 
@@ -260,7 +363,7 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome }: { base: Bas
   }
 
   async function mudarCampo(msgId: number, campo: Campo, valor: string) {
-    const l = lancs.get(msgId)
+    const l = lancRef.current.get(msgId)
     if (!l) return
     const antes = l.r
     const r: Rascunho = { ...antes }
@@ -275,14 +378,14 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome }: { base: Bas
     else if (campo === 'origem') { r.origem = valor; if (valor === 'cartao' && !r.cartao_id && base.cartoes.length === 1) r.cartao_id = base.cartoes[0].id }
     else if (campo === 'cartao_id') r.cartao_id = valor || null
     else if (campo === 'data') r.data = valor
-    l.r = r; redesenhar()
+    l.r = r; sync(msgId)
 
     if (l.estado === 'pendente') { await avancar(msgId); return }
     if (l.estado !== 'salvo') return
     // Já lançado: grava a mudança.
     if (faltando(r)) { l.estado = 'pendente'; await supabase.from('lancamentos').update({ excluido_em: new Date().toISOString() }).in('id', l.ids); l.ids = []; await avancar(msgId); return }
-    l.estado = 'salvando'; redesenhar()
-    const novas = linhas(r)
+    l.estado = 'salvando'; sync(msgId)
+    const novas = linhasDe(r)
     let ok = true
     if (l.ids.length === 1 && novas.length === 1) {
       const { parcela_num: _a, parcela_total: _b, compra_id: _c, ...campos } = novas[0]
@@ -295,8 +398,8 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome }: { base: Bas
       ok = !error
       if (ok) l.ids = (data ?? []).map((x: { id: string }) => x.id)
     }
-    l.estado = 'salvo'; redesenhar()
-    if (!ok) { l.r = antes; redesenhar(); add({ de: 'assessor', texto: 'Não consegui alterar. Tente de novo.', tom: 'erro' }); return }
+    l.estado = 'salvo'; sync(msgId)
+    if (!ok) { l.r = antes; sync(msgId); add({ de: 'assessor', texto: 'Não consegui alterar. Tente de novo.', tom: 'erro' }); return }
     add({ de: 'assessor', texto: `Alterado: ${ROTULOS[campo]} para ${textoCampo(r, campo)}.`, tom: 'ok' })
     onSalvo()
     // Trocou a categoria: oferece regra para o mesmo lugar.
@@ -311,28 +414,28 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome }: { base: Bas
 
   // Lixeirinha: apaga o que o Assessor entendeu (lançado ou ainda incompleto) para mandar de novo.
   async function desfazer(msgId: number) {
-    const l = lancs.get(msgId)
+    const l = lancRef.current.get(msgId)
     if (!l || (l.estado !== 'salvo' && l.estado !== 'pendente')) return
     const estavaSalvo = l.estado === 'salvo'
     if (estavaSalvo) {
       const { error } = await supabase.from('lancamentos').update({ excluido_em: new Date().toISOString() }).in('id', l.ids)
       if (error) { add({ de: 'assessor', texto: 'Não consegui apagar agora. Tente de novo.', tom: 'erro' }); return }
     }
-    if (pergunta?.msgId === msgId) pergunta = null
-    l.estado = 'desfeito'; l.falta = null; redesenhar()
-    setMsgs((v) => v.map((m) => (m.botoes?.some((b) => b.acao.endsWith(`:${msgId}`)) ? { ...m, botoes: undefined } : m)))
+    l.aberta = false
+    l.estado = 'desfeito'; l.falta = null; sync(msgId)
+    for (const m of linhas) if (m.botoes?.some((b) => b.acao.endsWith(`:${msgId}`))) tirarBotoes(m.id)
     add({ de: 'assessor', texto: estavaSalvo ? 'Apagado (fica na Lixeira, se precisar). Pode mandar de novo.' : 'Apagado. Pode mandar de novo.' })
     if (estavaSalvo) onSalvo()
   }
 
-  async function clicarBotao(m: Msg, b: Botao) {
+  async function clicarBotao(m: Linha, b: Botao) {
     tirarBotoes(m.id)
     const [acao, alvo] = b.acao.split(':')
     const msgId = Number(alvo)
     if (acao === 'dup-sim') await avancar(msgId, true)
-    else if (acao === 'dup-nao') { const l = lancs.get(msgId); if (l) { l.estado = 'desfeito'; redesenhar() } add({ de: 'assessor', texto: 'Ok, não lancei.' }) }
+    else if (acao === 'dup-nao') { const l = lancRef.current.get(msgId); if (l) { l.estado = 'desfeito'; sync(msgId) } add({ de: 'assessor', texto: 'Ok, não lancei.' }) }
     else if (acao === 'regra-sim') {
-      const l = lancs.get(msgId)
+      const l = lancRef.current.get(msgId)
       if (!l?.r.categoria_id) return
       const { error } = await supabase.from('regras').upsert({ padrao: normalizar(l.r.estab || l.r.descricao), tipo_match: 'contem', categoria_id: l.r.categoria_id, excluido_em: null }, { onConflict: 'padrao,tipo_match' })
       add({ de: 'assessor', texto: error ? 'Não consegui criar a regra agora.' : 'Combinado: os próximos desse lugar já entram nessa categoria.', tom: error ? 'erro' : 'ok' })
@@ -341,16 +444,74 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome }: { base: Bas
     else if (acao === 'regra-nao') add({ de: 'assessor', texto: 'Ok, só desta vez.' })
   }
 
+  // ---------- perguntas simples, respondidas com os dados do app (sem IA)
+  function ehPergunta(msg: string) {
+    const t = normalizar(msg)
+    return /\?\s*$/.test(msg) || /^(quanto|quanta|qual|quais|o que|oque|quando|quantas|quantos|tem conta|falta pagar)\b/.test(t)
+  }
+  function periodo(t: string) {
+    const d = new Date(), y = d.getFullYear(), m = d.getMonth()
+    const iso = (x: Date) => `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`
+    const MES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro']
+    if (/mes passado|ultimo mes/.test(t)) return { ini: iso(new Date(y, m - 1, 1)), fim: iso(new Date(y, m, 0)), nome: `em ${MES[(m + 11) % 12]}` }
+    if (/semana/.test(t)) { const i = new Date(d); i.setDate(d.getDate() - 6); return { ini: iso(i), fim: iso(d), nome: 'nos últimos 7 dias' } }
+    if (/\bhoje\b/.test(t)) return { ini: iso(d), fim: iso(d), nome: 'hoje' }
+    if (/\bontem\b/.test(t)) { const o = new Date(d); o.setDate(d.getDate() - 1); return { ini: iso(o), fim: iso(o), nome: 'ontem' } }
+    if (/\bano\b/.test(t)) return { ini: `${y}-01-01`, fim: iso(d), nome: `em ${y}` }
+    return { ini: iso(new Date(y, m, 1)), fim: iso(new Date(y, m + 1, 0)), nome: `em ${MES[m]}` }
+  }
+  async function responder(msg: string): Promise<string> {
+    const t = normalizar(msg)
+    const hj = hoje()
+    // Contas: "o que vence essa semana?", "quanto falta pagar?", "tem conta atrasada?"
+    if (/venc|vence|falta pagar|a pagar|atrasad|contas?\b|boleto/.test(t) && !/gast/.test(t)) {
+      const d = new Date()
+      const iso = (x: Date) => `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`
+      let ate = iso(new Date(d.getFullYear(), d.getMonth() + 1, 0)), nome = 'até o fim do mês'
+      if (/hoje/.test(t)) { ate = hj; nome = 'hoje' }
+      else if (/amanha/.test(t)) { const a = new Date(d); a.setDate(d.getDate() + 1); ate = iso(a); nome = 'até amanhã' }
+      else if (/semana/.test(t)) { const a = new Date(d); a.setDate(d.getDate() + 7); ate = iso(a); nome = 'nos próximos 7 dias' }
+      else if (/proximo mes|mes que vem/.test(t)) { ate = iso(new Date(d.getFullYear(), d.getMonth() + 2, 0)); nome = 'até o fim do mês que vem' }
+      const { data } = await supabase.from('vencimentos').select('descricao,valor,vencimento').is('excluido_em', null).eq('status', 'aberta').lte('vencimento', ate).order('vencimento')
+      const lista = (data ?? []) as { descricao: string; valor: number | null; vencimento: string }[]
+      const atrasadas = lista.filter((v) => v.vencimento < hj)
+      if (!lista.length) return `Nada para pagar ${nome}. ✓`
+      const total = lista.reduce((s2, v) => s2 + Number(v.valor ?? 0), 0)
+      const linhasTxt = lista.slice(0, 8).map((v) => `• ${v.descricao}: ${v.valor != null ? brl(v.valor) : 'sem valor'}, ${v.vencimento < hj ? `venceu ${fmtData(v.vencimento)} ⚠️` : `vence ${fmtData(v.vencimento)}`}`).join('\n')
+      return `${lista.length} conta${lista.length > 1 ? 's' : ''} para pagar ${nome}${atrasadas.length ? ` (${atrasadas.length} atrasada${atrasadas.length > 1 ? 's' : ''})` : ''}, total ${brl(total)}:\n${linhasTxt}${lista.length > 8 ? `\n… e mais ${lista.length - 8} em Contas.` : ''}`
+    }
+    // Gastos: "quanto gastamos no mercado esse mês?", "quanto gastei com farmácia mês passado?"
+    if (/gast|paguei|pagamos|quanto foi|quanto deu|despesa/.test(t)) {
+      const p = periodo(t)
+      const alvo = t.replace(/\b(quanto|quanta|qual|o|a|os|as|que|nos|nós|eu|gastamos|gastei|gastou|gasto|gastos|gastaram|paguei|pagamos|foi|deu|de|do|da|no|na|em|com|esse|este|essa|esta|nesse|neste|mes|passado|ultimo|semana|hoje|ontem|ano|total|despesa|despesas|ate|agora)\b/g, ' ').replace(/\s+/g, ' ').trim()
+      let q = supabase.from('lancamentos').select('valor,categoria_id,descricao,estabelecimento,reembolso').is('excluido_em', null).eq('tipo', 'despesa').gte('data', p.ini).lte('data', p.fim)
+      const cat = alvo ? base.categorias.find((c) => c.tipo === 'despesa' && (normalizar(c.nome) === alvo || normalizar(c.nome).includes(alvo) || alvo.includes(normalizar(c.nome)))) : undefined
+      const grupo = alvo && !cat ? base.grupos.find((g) => normalizar(g.nome).includes(alvo) || alvo.includes(normalizar(g.nome))) : undefined
+      if (cat) q = q.eq('categoria_id', cat.id)
+      else if (grupo) q = q.in('categoria_id', base.categorias.filter((c) => c.grupo_id === grupo.id).map((c) => c.id))
+      else if (alvo) q = q.or(`descricao.ilike.*${alvo.replace(/[%,()*]/g, ' ')}*,estabelecimento.ilike.*${alvo.replace(/[%,()*]/g, ' ')}*`)
+      const { data } = await q
+      const lista = ((data ?? []) as { valor: number; reembolso: string | null }[]).filter((x) => x.reembolso !== 'reembolsado')
+      const total = lista.reduce((s2, x) => s2 + Number(x.valor), 0)
+      const sobre = cat ? `em ${cat.nome}` : grupo ? `no grupo ${grupo.nome}` : alvo ? `com "${alvo}"` : 'no total'
+      if (!lista.length) return `Não encontrei gastos ${sobre} ${p.nome}.`
+      return `Gastos ${sobre} ${p.nome}: ${brl(total)} em ${lista.length} lançamento${lista.length > 1 ? 's' : ''}.`
+    }
+    return 'Ainda não sei responder isso. Experimente: "quanto gastamos no mercado esse mês?", "o que vence essa semana?" ou "quanto falta pagar?".'
+  }
+
   async function enviar(textoAudio?: string, audio = false) {
     const msg = (textoAudio ?? texto).trim()
     const arq = arquivo, holerite = ehHolerite
     if (!msg && !arq) return
-    add({ de: 'eu', texto: msg || undefined, audio, imagem: previa && arq ? URL.createObjectURL(arq) : undefined, arquivo: arq && !previa ? (holerite ? 'Holerite · ' : '') + arq.name : undefined })
-    setTexto(''); setDica('')
+    setTexto(''); setDica(''); setArquivo(null); setEhHolerite(false)
+    let anexo_path: string | null = null
+    if (arq) { try { anexo_path = await enviarAnexo(arq) } catch { /* segue sem guardar o anexo */ } }
+    await inserir({ autor: meuId, texto: msg || null, audio, anexo_path, anexo_nome: arq ? (holerite ? 'Holerite · ' : '') + arq.name : null }).catch(() => 0)
     // Resposta a uma pergunta do Assessor (valor, categoria ou cartão) sem gastar IA.
-    if (pergunta && !arq && msg) {
-      const p = pergunta
-      const l = lancs.get(p.msgId)
+    const p = perguntaAtual()
+    if (p && !arq && msg) {
+      const l = lancRef.current.get(p.msgId)
       const alvo = normalizar(msg)
       if (l && p.campo === 'valor' && numero(msg)) { await mudarCampo(p.msgId, 'valor', msg); return }
       if (l && p.campo === 'categoria') {
@@ -361,19 +522,23 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome }: { base: Bas
         const c = base.cartoes.find((x) => normalizar(x.apelido).includes(alvo) || (x.final4 && msg.includes(x.final4)))
         if (c) { await mudarCampo(p.msgId, 'cartao_id', c.id); return }
       }
-      pergunta = null
+      // Mensagem nova, não é resposta: a pergunta anterior fica de lado (o cartão continua lá para completar).
+      const ant = lancRef.current.get(p.msgId)
+      if (ant) { ant.aberta = false; sync(p.msgId) }
     }
+    // Perguntas sobre os gastos e as contas: o app responde com os dados que já tem, sem IA.
+    if (!arq && msg && ehPergunta(msg)) { setDigitando(true); await add({ texto: await responder(msg) }); return }
     if (!iaAtiva) {
       if (holerite) {
         add({ de: 'assessor', texto: 'A leitura automática ainda está desligada. Abri o holerite para você completar.' })
         await abrirHolerite(arq, null, null, 'Informe o valor líquido e confira.'); return
       }
       // Sem IA: entende o básico da mensagem no próprio celular e pergunta o resto no chat.
-      await iniciarLanc(interpretarLocal(msg), arq)
+      await iniciarLanc(interpretarLocal(msg), anexo_path)
       return
     }
     setLendo(true)
-    setMsgs((v) => [...v, { id: proximoId++, de: 'assessor', digitando: true }])
+    setDigitando(true)
     const r = await iaInterpretar(msg, base, arq).catch(() => null)
     setLendo(false)
     if (holerite || r?.eh_holerite) {
@@ -384,7 +549,7 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome }: { base: Bas
       return
     }
     ultimaSugestao.current = r
-    if (r && r.tipo !== 'transferencia') { await iniciarLanc(r, arq); return }
+    if (r && r.tipo !== 'transferencia') { await iniciarLanc(r, anexo_path); return }
     if (r) {
       const partes = [r.descricao || r.estabelecimento, r.valor != null ? brl(r.valor) : null, r.categoria].filter(Boolean)
       add({ de: 'assessor', texto: `Entendi: ${partes.join(' · ')}. Confira antes de salvar.` })
@@ -445,22 +610,57 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome }: { base: Bas
   const tempo = `${Math.floor(segundos / 60)}:${String(segundos % 60).padStart(2, '0')}`
   return (
     <section className="chat">
+      <div className="chat-topo">
+        {buscando ? (
+          <form className="chat-busca" onSubmit={buscar}>
+            <input autoFocus value={termo} onChange={(e) => setTermo(e.target.value)} placeholder="Buscar na conversa (ex.: farmácia)" aria-label="Buscar na conversa" />
+            <button type="submit" className="sec">Buscar</button>
+            <button type="button" className="link" onClick={() => { setBuscando(false); setAchados(null); setTermo('') }}>Fechar</button>
+          </form>
+        ) : <button type="button" className="link" onClick={() => setBuscando(true)}>🔍 Buscar na conversa</button>}
+        {achados && (
+          <ul className="busca-res">
+            {!achados.length && <li className="mut sm">Nada encontrado.</li>}
+            {achados.map((a) => (
+              <li key={a.id}>
+                <small className="mut">{fmtData(a.criado_em.slice(0, 10))} · {a.autor === null ? 'Assessor' : base.membros.find((x) => x.user_id === a.autor)?.nome ?? ''}</small>
+                <span>{a.texto ?? (a.lanc ? `${a.lanc.r.descricao} · ${a.lanc.r.valor != null ? brl(a.lanc.r.valor) : ''}${a.lanc.estado === 'salvo' ? ' ✓' : ''}` : '')}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
       <div className="chat-msgs" aria-live="polite">
         <div className="bolha assessor">
           Oi{meuNome ? `, ${meuNome}` : ''}! Me conte o que entrou ou saiu: escreva, <strong>segure o microfone</strong> para falar, ou mande um print, comprovante, PDF ou holerite pelo clipe.
           {!iaAtiva && <span className="mut sm"> Enquanto a IA está desligada, entendo valor, lugar e forma de pagamento do texto e pergunto o resto.</span>}
         </div>
-        {msgs.map((m) => (
-          <div key={m.id} className={`bolha ${m.de}${m.tom ? ' ' + m.tom : ''}${m.lanc ? ' com-lanc' : ''}`}>
-            {m.digitando ? <span className="digitando" aria-label="Lendo"><i /><i /><i /></span> : <>
-              {m.imagem && <img src={m.imagem} alt="Anexo enviado" />}
-              {m.arquivo && <span className="arq">📄 {m.arquivo}</span>}
-              {m.texto && <span>{m.audio && <span aria-label="Áudio">🎤 </span>}{m.texto}</span>}
-              {m.lanc && lancs.get(m.id) && <CartaoChat base={base} l={lancs.get(m.id)!} onMudar={(c, v) => mudarCampo(m.id, c, v)} onDesfazer={() => desfazer(m.id)} />}
-              {m.botoes && <div className="bolha-botoes">{m.botoes.map((b) => <button key={b.acao} type="button" className="sec" onClick={() => clicarBotao(m, b)}>{b.rotulo}</button>)}</div>}
-            </>}
-          </div>
-        ))}
+        {temMais && <button type="button" className="link carregar-mais" onClick={carregarAnteriores}>Carregar mensagens anteriores</button>}
+        {linhas.map((m, i) => {
+          const de = m.autor === null ? 'assessor' : m.autor === meuId ? 'eu' : 'outro'
+          const dia = m.criado_em.slice(0, 10), diaAnt = linhas[i - 1]?.criado_em.slice(0, 10)
+          const nome = base.membros.find((x) => x.user_id === m.autor)?.nome ?? ''
+          const anteriorMesmoAutor = linhas[i - 1] && linhas[i - 1].autor === m.autor && diaAnt === dia
+          const l = m.lanc ? (lancRef.current.get(m.id) ?? m.lanc) : null
+          return (
+            <div key={m.id} className="msg-bloco">
+              {dia !== diaAnt && <div className="separador-dia"><span>{rotuloDia(dia)}</span></div>}
+              {de === 'outro' && !anteriorMesmoAutor && <div className="autor-nome">{nome}</div>}
+              <div className={`bolha ${de}${m.tom ? ' ' + m.tom : ''}${l ? ' com-lanc' : ''}${m.excluido_em ? ' apagada' : ''}`}
+                onClick={() => { if (de === 'eu' && !m.excluido_em) setSelecionada(selecionada === m.id ? null : m.id) }}>
+                {m.excluido_em ? <span>🚫 Mensagem apagada</span> : <>
+                  {m.anexo_path && (ehImagem(m.anexo_path) ? <AnexoImg caminho={m.anexo_path} /> : <span className="arq">📄 {m.anexo_nome ?? 'Arquivo'}</span>)}
+                  {m.texto && <span className="txt">{m.audio && <span aria-label="Áudio">🎤 </span>}{m.texto}</span>}
+                  {l && <CartaoChat base={base} l={l} onMudar={(c, v) => mudarCampo(m.id, c, v)} onDesfazer={() => desfazer(m.id)} />}
+                  {m.botoes && <div className="bolha-botoes">{m.botoes.map((b) => <button key={b.acao} type="button" className="sec" onClick={(e) => { e.stopPropagation(); clicarBotao(m, b) }}>{b.rotulo}</button>)}</div>}
+                  <span className="hora">{new Date(m.criado_em).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span>
+                </>}
+              </div>
+              {selecionada === m.id && <div className="msg-acoes"><button type="button" className="link" onClick={() => apagarMensagem(m.id)}>Apagar mensagem</button><button type="button" className="link" onClick={() => setSelecionada(null)}>Cancelar</button></div>}
+            </div>
+          )
+        })}
+        {digitando && <div className="bolha assessor"><span className="digitando" aria-label="Lendo"><i /><i /><i /></span></div>}
         <div ref={fimRef} />
       </div>
 

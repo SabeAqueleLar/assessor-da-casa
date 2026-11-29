@@ -340,3 +340,22 @@ input[type=checkbox] { accent-color: var(--green); width: 20px; height: 20px; mi
 .pm-lista li .link { padding: 0; white-space: nowrap; }
 .pm-informar { flex: 1; display: grid; gap: 8px; }
 .pm-sub { margin: 10px 0 2px; }
+
+/* ---------- chat compartilhado */
+.bolha.outro { align-self: flex-start; background: #23334a; border: 1px solid #2f4566; border-bottom-left-radius: 6px; }
+.msg-bloco { display: flex; flex-direction: column; }
+.bolha .txt { white-space: pre-line; }
+.bolha .hora { display: block; text-align: right; font-size: 10px; opacity: .6; margin-top: 2px; }
+.bolha.apagada { font-style: italic; opacity: .6; }
+.autor-nome { font-size: 12px; font-weight: 700; color: #7fb2ff; margin: 4px 0 2px 6px; }
+.separador-dia { display: flex; justify-content: center; margin: 10px 0 4px; }
+.separador-dia span { font-size: 12px; font-weight: 600; color: var(--mut); background: var(--fill); border-radius: 10px; padding: 3px 10px; }
+.msg-acoes { align-self: flex-end; display: flex; gap: 14px; margin-top: 2px; }
+.msg-acoes .link { padding: 0; font-size: 13px; }
+.chat-topo { display: grid; gap: 6px; }
+.chat-topo > .link { justify-self: end; padding: 0; font-size: 13px; }
+.chat-busca { display: flex; gap: 6px; align-items: center; }
+.chat-busca input { flex: 1; min-height: 40px; border: 1px solid var(--line); border-radius: 20px; background: var(--card); color: var(--ink); font: inherit; font-size: 16px; padding: 0 14px; }
+.busca-res { list-style: none; margin: 0; padding: 8px; display: grid; gap: 6px; max-height: 40vh; overflow-y: auto; border: 1px solid var(--line); border-radius: 14px; background: var(--card); }
+.busca-res li { display: grid; gap: 2px; padding: 6px 8px; border-radius: 10px; background: var(--fill); font-size: 14px; }
+.carregar-mais { align-self: center; font-size: 13px; }
