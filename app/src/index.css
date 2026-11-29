@@ -385,3 +385,14 @@ input[type=checkbox] { accent-color: var(--green); width: 20px; height: 20px; mi
 .pin-rodape { display: flex; align-items: center; justify-content: center; gap: 16px; margin: 4px -4px -4px; padding-top: 14px; border-top: 1px solid var(--line); }
 .pin-rodape .link { flex: 1; text-align: center; }
 .pin-rodape .sep { width: 1px; align-self: stretch; min-height: 22px; background: var(--line); }
+
+/* ---------- forma de pagamento das contas ---------- */
+.forma-pag { display: grid; gap: 8px; }
+.forma-pag .rotulo { font-size: 13px; font-weight: 500; color: var(--mut); }
+.forma-pag .duas label, .forma-pag > label { display: grid; gap: 6px; font-size: 13px; font-weight: 500; color: var(--mut); }
+.forma-info { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 6px 0 0; }
+.forma-info .chave { font-variant-numeric: tabular-nums; word-break: break-all; color: var(--ink); }
+.etq { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--fill-2); color: var(--mut); }
+.etq-pix { background: var(--green-soft); color: var(--green); }
+.etq-boleto { background: var(--fill-2); color: var(--ink); }
+.etq-dinheiro { background: var(--amber-soft); color: var(--amber); }

@@ -3,16 +3,18 @@ import { supabase, brl } from '../lib/supabase'
 import type { Base } from '../lib/dados'
 import { enviarAnexo, fmtData, hoje, linkAnexo, numero, ORIGENS } from '../lib/dados'
 import { isoDe } from '../lib/financas'
+import FormaPagamento, { nomeForma, tipoChavePix } from './FormaPagamento'
 
-type Fixa = { id: string; descricao: string; valor: number | null; dia_vencimento: number; categoria_id: string | null; forma: string | null; conta_id: string | null; ativo: boolean }
+type Fixa = { id: string; descricao: string; valor: number | null; dia_vencimento: number; categoria_id: string | null; forma: string | null; conta_id: string | null; ativo: boolean; pix_chave?: string | null; beneficiario?: string | null }
 export type Venc = {
   id: string; conta_fixa_id: string | null; descricao: string; valor: number | null; vencimento: string; categoria_id: string | null
   status: 'aberta' | 'paga'; linha_digitavel: string | null; boleto_path: string | null; comprovante_path: string | null; pago_em: string | null; lancamento_id: string | null
   beneficiario?: string | null; pix_copia_cola?: string | null; origem?: string | null; alerta?: string | null
+  forma?: string | null; pix_chave?: string | null
 }
 
-const vazioFixa = { id: '', descricao: '', valor: '', dia: '10', categoria_id: '', forma: 'boleto', conta_id: '' }
-const vazioAvulso = { descricao: '', valor: '', vencimento: hoje(), categoria_id: '', linha: '' }
+const vazioFixa = { id: '', descricao: '', valor: '', dia: '10', categoria_id: '', forma: 'boleto', conta_id: '', pixChave: '', beneficiario: '' }
+const vazioAvulso = { descricao: '', valor: '', vencimento: hoje(), categoria_id: '', linha: '', forma: 'boleto', pixChave: '', beneficiario: '' }
 
 // Garante que cada conta fixa ativa tenha o vencimento do mês atual e do próximo.
 export async function gerarVencimentos() {
@@ -22,7 +24,7 @@ export async function gerarVencimentos() {
   const linhas = []
   for (const f of fixas as Fixa[]) {
     for (const k of [0, 1]) {
-      linhas.push({ conta_fixa_id: f.id, descricao: f.descricao, valor: f.valor, vencimento: isoDe(y, m + k, f.dia_vencimento), categoria_id: f.categoria_id })
+      linhas.push({ conta_fixa_id: f.id, descricao: f.descricao, valor: f.valor, vencimento: isoDe(y, m + k, f.dia_vencimento), categoria_id: f.categoria_id, forma: f.forma, pix_chave: f.pix_chave ?? null, beneficiario: f.beneficiario ?? null })
     }
   }
   await supabase.from('vencimentos').upsert(linhas, { onConflict: 'conta_fixa_id,vencimento', ignoreDuplicates: true })
@@ -44,7 +46,7 @@ export default function Vencimentos({ base }: { base: Base }) {
   const [formFixa, setFormFixa] = useState<typeof vazioFixa | null>(null)
   const [avulso, setAvulso] = useState<typeof vazioAvulso & { arquivo: File | null; pago?: boolean | null } | null>(null)
   const [pagando, setPagando] = useState<{ v: Venc; valor: string; data: string; forma: string; conta_id: string; cartao_id: string; arquivo: File | null } | null>(null)
-  const [editValor, setEditValor] = useState<{ id: string; valor: string; linha: string; arquivo: File | null; categoria_id: string; vencimento: string } | null>(null)
+  const [editValor, setEditValor] = useState<{ id: string; valor: string; linha: string; arquivo: File | null; categoria_id: string; vencimento: string; forma: string; pixChave: string; beneficiario: string } | null>(null)
   const [msgEmail, setMsgEmail] = useState('')
   const [buscando, setBuscando] = useState(false)
   const [mostrarPagas, setMostrarPagas] = useState(false)
@@ -71,6 +73,9 @@ export default function Vencimentos({ base }: { base: Base }) {
   const despesas = base.categorias.filter((c) => c.tipo === 'despesa')
   const mesAtual = hj.slice(0, 7)
   const visiveis = vencs.filter((v) => (v.status === 'aberta' ? true : mostrarPagas && v.vencimento.slice(0, 7) >= mesAtual))
+  const fixaDe = (v: Venc) => fixas.find((f) => f.id === v.conta_fixa_id)
+  const formaDe = (v: Venc) => v.forma ?? fixaDe(v)?.forma ?? (v.linha_digitavel || v.boleto_path ? 'boleto' : '')
+  const pixDe = (v: Venc) => v.pix_chave ?? fixaDe(v)?.pix_chave ?? ''
   const pendentes = vencs.filter((v) => v.status === 'aberta' && v.vencimento <= hj).length
 
   async function salvarFixa(e: React.FormEvent) {
@@ -80,15 +85,18 @@ export default function Vencimentos({ base }: { base: Base }) {
     if (!formFixa.descricao.trim()) { setErro('Informe a descrição.'); return }
     if (!(dia >= 1 && dia <= 31)) { setErro('Dia entre 1 e 31.'); return }
     if (!formFixa.categoria_id) { setErro('Escolha a categoria.'); return }
+    if (formFixa.forma === 'pix' && !formFixa.pixChave.trim()) { setErro('Informe a chave Pix de quem recebe.'); return }
     const dados = {
       descricao: formFixa.descricao.trim(), valor: formFixa.valor.trim() ? numero(formFixa.valor) : null, dia_vencimento: dia,
       categoria_id: formFixa.categoria_id, forma: formFixa.forma, conta_id: formFixa.conta_id || null,
+      pix_chave: formFixa.forma === 'pix' ? formFixa.pixChave.trim() : null,
+      beneficiario: formFixa.forma === 'pix' || formFixa.forma === 'dinheiro' ? formFixa.beneficiario.trim() || null : null,
     }
     const { error } = formFixa.id ? await supabase.from('contas_fixas').update(dados).eq('id', formFixa.id) : await supabase.from('contas_fixas').insert(dados)
     if (error) { setErro('Não foi possível salvar.'); return }
     if (formFixa.id) {
       // Atualiza os vencimentos ainda em aberto desta conta (valor estimado, descrição e categoria).
-      await supabase.from('vencimentos').update({ descricao: dados.descricao, valor: dados.valor, categoria_id: dados.categoria_id })
+      await supabase.from('vencimentos').update({ descricao: dados.descricao, valor: dados.valor, categoria_id: dados.categoria_id, forma: dados.forma, pix_chave: dados.pix_chave, beneficiario: dados.beneficiario })
         .eq('conta_fixa_id', formFixa.id).eq('status', 'aberta').gte('vencimento', hj)
     }
     setFormFixa(null); carregar()
@@ -107,18 +115,21 @@ export default function Vencimentos({ base }: { base: Base }) {
     if (!avulso.descricao.trim() || !v) { setErro('Informe descrição e valor.'); return }
     if (!avulso.categoria_id) { setErro('Escolha a categoria.'); return }
     if (avulso.vencimento < hj && avulso.pago == null) { setErro('Essa conta já foi paga? Escolha Sim ou Não.'); return }
+    if (avulso.forma === 'pix' && !avulso.pago && !avulso.pixChave.trim()) { setErro('Informe a chave Pix de quem recebe.'); return }
     setOcupado(true)
     try {
       const boleto_path = avulso.arquivo ? await enviarAnexo(avulso.arquivo) : null
       if (avulso.pago) {
         // Já paga: vira um gasto lançado (não fica em aberto).
-        const { error } = await supabase.from('lancamentos').insert({ tipo: 'despesa', descricao: avulso.descricao.trim(), estabelecimento: avulso.descricao.trim(), valor: v, data: avulso.vencimento, categoria_id: avulso.categoria_id, origem: 'boleto', anexo_path: boleto_path, status_categoria: 'confirmada', categorizado_por: 'manual' })
+        const { error } = await supabase.from('lancamentos').insert({ tipo: 'despesa', descricao: avulso.descricao.trim(), estabelecimento: avulso.descricao.trim(), valor: v, data: avulso.vencimento, categoria_id: avulso.categoria_id, origem: avulso.forma, anexo_path: boleto_path, status_categoria: 'confirmada', categorizado_por: 'manual' })
         if (error) throw error
         setAvulso(null); carregar(); return
       }
       const { error } = await supabase.from('vencimentos').insert({
         descricao: avulso.descricao.trim(), valor: v, vencimento: avulso.vencimento, categoria_id: avulso.categoria_id,
-        linha_digitavel: avulso.linha.replace(/\D/g, '') || null, boleto_path,
+        linha_digitavel: avulso.forma === 'boleto' ? avulso.linha.replace(/\D/g, '') || null : null, boleto_path,
+        forma: avulso.forma, pix_chave: avulso.forma === 'pix' ? avulso.pixChave.trim() : null,
+        beneficiario: avulso.forma === 'pix' || avulso.forma === 'dinheiro' ? avulso.beneficiario.trim() || null : null,
       })
       if (error) throw error
       setAvulso(null); carregar()
@@ -127,12 +138,15 @@ export default function Vencimentos({ base }: { base: Base }) {
 
   async function salvarValor() {
     if (!editValor) return
+    if (editValor.forma === 'pix' && !editValor.pixChave.trim()) { setErro('Informe a chave Pix de quem recebe.'); return }
     setOcupado(true)
     try {
       const boleto_path = editValor.arquivo ? await enviarAnexo(editValor.arquivo) : undefined
       await supabase.from('vencimentos').update({
         valor: editValor.valor.trim() ? numero(editValor.valor) : null,
-        linha_digitavel: editValor.linha.replace(/\D/g, '') || null,
+        linha_digitavel: editValor.forma === 'boleto' ? editValor.linha.replace(/\D/g, '') || null : null,
+        forma: editValor.forma, pix_chave: editValor.forma === 'pix' ? editValor.pixChave.trim() : null,
+        beneficiario: editValor.forma === 'pix' || editValor.forma === 'dinheiro' ? editValor.beneficiario.trim() || null : null,
         categoria_id: editValor.categoria_id || null, vencimento: editValor.vencimento, alerta: null,
         ...(boleto_path ? { boleto_path } : {}),
       }).eq('id', editValor.id)
@@ -190,7 +204,7 @@ export default function Vencimentos({ base }: { base: Base }) {
     setErro('')
     setPagando({
       v, valor: v.valor != null ? String(v.valor).replace('.', ',') : '', data: hj,
-      forma: fixa?.forma ?? 'boleto', conta_id: fixa?.conta_id ?? base.contas[0]?.id ?? '', cartao_id: base.cartoes[0]?.id ?? '', arquivo: null,
+      forma: v.forma ?? fixa?.forma ?? 'boleto', conta_id: fixa?.conta_id ?? base.contas[0]?.id ?? '', cartao_id: base.cartoes[0]?.id ?? '', arquivo: null,
     })
   }
 
@@ -215,8 +229,9 @@ export default function Vencimentos({ base }: { base: Base }) {
             </div>
           )}
           <label>Categoria<select value={avulso.categoria_id} onChange={(e) => setAvulso({ ...avulso, categoria_id: e.target.value })}><option value="">Escolha</option>{despesas.map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}</select></label>
-          <label>Código de barras (opcional)<input inputMode="numeric" value={avulso.linha} onChange={(e) => setAvulso({ ...avulso, linha: e.target.value })} /></label>
-          <label>Boleto (opcional)<input type="file" accept="image/*,application/pdf" onChange={(e) => setAvulso({ ...avulso, arquivo: e.target.files?.[0] ?? null })} /></label>
+          <FormaPagamento forma={avulso.forma} pixChave={avulso.pixChave} beneficiario={avulso.beneficiario} onChange={(x) => setAvulso({ ...avulso, ...x })} />
+          {avulso.forma === 'boleto' && <label>Código de barras (opcional)<input inputMode="numeric" value={avulso.linha} onChange={(e) => setAvulso({ ...avulso, linha: e.target.value })} /></label>}
+          <label>{avulso.forma === 'boleto' ? 'Boleto (opcional)' : 'Conta ou recibo (opcional)'}<input type="file" accept="image/*,application/pdf" onChange={(e) => setAvulso({ ...avulso, arquivo: e.target.files?.[0] ?? null })} /></label>
           {erro && <p className="erro">{erro}</p>}
           <div className="linha"><button className="pri" disabled={ocupado} onClick={salvarAvulso}>Salvar</button><button className="sec" onClick={() => setAvulso(null)}>Cancelar</button></div>
         </div>
@@ -232,6 +247,13 @@ export default function Vencimentos({ base }: { base: Base }) {
                 <span className="valor">{v.valor != null ? brl(v.valor) : '—'}</span>
               </div>
 
+              {v.status === 'aberta' && (
+                <p className="forma-info sm">
+                  <span className={`etq etq-${formaDe(v)}`}>{nomeForma(formaDe(v)) || 'Forma não definida'}</span>
+                  {formaDe(v) === 'pix' && pixDe(v) && <span className="chave">{v.beneficiario ?? fixaDe(v)?.beneficiario ? `${v.beneficiario ?? fixaDe(v)?.beneficiario} · ` : ''}{pixDe(v)}{tipoChavePix(pixDe(v)) ? <span className="mut"> ({tipoChavePix(pixDe(v))})</span> : null}</span>}
+                  {formaDe(v) === 'dinheiro' && (v.beneficiario ?? fixaDe(v)?.beneficiario) && <span className="chave">para {v.beneficiario ?? fixaDe(v)?.beneficiario}</span>}
+                </p>
+              )}
               {v.alerta && v.status === 'aberta' && <p className="erro sm">⚠️ {v.alerta}</p>}
               {pagando?.v.id === v.id ? (
                 <div className="form bloco">
@@ -243,26 +265,32 @@ export default function Vencimentos({ base }: { base: Base }) {
                   {pagando.forma === 'cartao'
                     ? <label>Cartão<select value={pagando.cartao_id} onChange={(e) => setPagando({ ...pagando, cartao_id: e.target.value })}><option value="">Escolha</option>{base.cartoes.map((c) => <option key={c.id} value={c.id}>{c.apelido}</option>)}</select></label>
                     : <label>Saiu da conta<select value={pagando.conta_id} onChange={(e) => setPagando({ ...pagando, conta_id: e.target.value })}><option value="">Escolha</option>{base.contas.map((c) => <option key={c.id} value={c.id}>{c.apelido}</option>)}</select></label>}
+                  {pagando.forma === 'pix' && pixDe(pagando.v) && (
+                    <p className="forma-info sm"><span className="chave">Chave Pix: {pixDe(pagando.v)}</span> <button type="button" className="link" onClick={() => copiar(pixDe(pagando.v), pagando.v.id + 'chave')}>{copiado === pagando.v.id + 'chave' ? 'Copiada' : 'Copiar'}</button></p>
+                  )}
                   <label>Comprovante (obrigatório)<input type="file" accept="image/*,application/pdf" onChange={(e) => setPagando({ ...pagando, arquivo: e.target.files?.[0] ?? null })} /></label>
                   {erro && <p className="erro">{erro}</p>}
                   <div className="linha"><button className="pri" disabled={ocupado} onClick={confirmarPagamento}>{ocupado ? 'Salvando…' : 'Confirmar pagamento'}</button><button className="sec" onClick={() => setPagando(null)}>Cancelar</button></div>
                 </div>
               ) : editValor?.id === v.id ? (
                 <div className="form bloco">
-                  <label>Valor do boleto (R$)<input inputMode="decimal" value={editValor.valor} onChange={(e) => setEditValor({ ...editValor, valor: e.target.value })} /></label>
-                  <label>Código de barras<input inputMode="numeric" value={editValor.linha} onChange={(e) => setEditValor({ ...editValor, linha: e.target.value })} /></label>
+                  <label>Valor (R$)<input inputMode="decimal" value={editValor.valor} onChange={(e) => setEditValor({ ...editValor, valor: e.target.value })} /></label>
+                  <FormaPagamento forma={editValor.forma} pixChave={editValor.pixChave} beneficiario={editValor.beneficiario} onChange={(x) => setEditValor({ ...editValor, ...x })} />
+                  {editValor.forma === 'boleto' && <label>Código de barras<input inputMode="numeric" value={editValor.linha} onChange={(e) => setEditValor({ ...editValor, linha: e.target.value })} /></label>}
                   <div className="duas">
                     <label>Vencimento<input type="date" value={editValor.vencimento} onChange={(e) => setEditValor({ ...editValor, vencimento: e.target.value })} /></label>
                     <label>Categoria<select value={editValor.categoria_id} onChange={(e) => setEditValor({ ...editValor, categoria_id: e.target.value })}><option value="">Escolha</option>{despesas.map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}</select></label>
                   </div>
-                  <label>Boleto<input type="file" accept="image/*,application/pdf" onChange={(e) => setEditValor({ ...editValor, arquivo: e.target.files?.[0] ?? null })} /></label>
+                  <label>{editValor.forma === 'boleto' ? 'Boleto' : 'Conta ou recibo'}<input type="file" accept="image/*,application/pdf" onChange={(e) => setEditValor({ ...editValor, arquivo: e.target.files?.[0] ?? null })} /></label>
+                  {erro && <p className="erro">{erro}</p>}
                   <div className="linha"><button className="pri" disabled={ocupado} onClick={salvarValor}>Salvar</button><button className="sec" onClick={() => setEditValor(null)}>Cancelar</button></div>
                 </div>
               ) : (
                 <div className="linha acoes-item">
                   {v.status === 'aberta' && <button className="link" onClick={() => iniciarPagamento(v)}><strong>Paguei</strong></button>}
-                  {v.status === 'aberta' && <button className="link" onClick={() => setEditValor({ id: v.id, valor: v.valor != null ? String(v.valor).replace('.', ',') : '', linha: v.linha_digitavel ?? '', arquivo: null, categoria_id: v.categoria_id ?? '', vencimento: v.vencimento })}>Editar</button>}
+                  {v.status === 'aberta' && <button className="link" onClick={() => { setErro(''); setEditValor({ id: v.id, valor: v.valor != null ? String(v.valor).replace('.', ',') : '', linha: v.linha_digitavel ?? '', arquivo: null, categoria_id: v.categoria_id ?? '', vencimento: v.vencimento, forma: formaDe(v), pixChave: pixDe(v), beneficiario: v.beneficiario ?? fixaDe(v)?.beneficiario ?? '' }) }}>Editar</button>}
                   {v.linha_digitavel && <button className="link" onClick={() => copiar(v.linha_digitavel!, v.id)}>{copiado === v.id ? 'Copiado' : 'Copiar código'}</button>}
+                  {formaDe(v) === 'pix' && pixDe(v) && v.status === 'aberta' && <button className="link" onClick={() => copiar(pixDe(v), v.id + 'chave')}>{copiado === v.id + 'chave' ? 'Copiada' : 'Copiar chave Pix'}</button>}
                   {v.pix_copia_cola && v.status === 'aberta' && <button className="link" onClick={() => copiar(v.pix_copia_cola!, v.id + 'pix')}>{copiado === v.id + 'pix' ? 'Copiado' : 'Copiar Pix'}</button>}
                   {v.boleto_path && <button className="link" onClick={() => abrirArquivo(v.boleto_path!)}>Ver boleto</button>}
                   {v.comprovante_path && <button className="link" onClick={() => abrirArquivo(v.comprovante_path!)}>Ver comprovante</button>}
@@ -289,9 +317,9 @@ export default function Vencimentos({ base }: { base: Base }) {
                 </div>
                 <label>Categoria<select value={formFixa.categoria_id} onChange={(e) => setFormFixa({ ...formFixa, categoria_id: e.target.value })}><option value="">Escolha</option>{despesas.map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}</select></label>
                 <div className="duas">
-                  <label>Como paga<select value={formFixa.forma} onChange={(e) => setFormFixa({ ...formFixa, forma: e.target.value })}>{ORIGENS.map((o) => <option key={o.id} value={o.id}>{o.nome}</option>)}</select></label>
                   <label>Conta<select value={formFixa.conta_id} onChange={(e) => setFormFixa({ ...formFixa, conta_id: e.target.value })}><option value="">Opcional</option>{base.contas.map((c) => <option key={c.id} value={c.id}>{c.apelido}</option>)}</select></label>
                 </div>
+                <FormaPagamento forma={formFixa.forma} pixChave={formFixa.pixChave} beneficiario={formFixa.beneficiario} onChange={(x) => setFormFixa({ ...formFixa, ...x })} />
                 {erro && <p className="erro">{erro}</p>}
                 <div className="linha"><button className="pri">Salvar</button><button type="button" className="sec" onClick={() => setFormFixa(null)}>Cancelar</button></div>
               </form>
@@ -300,11 +328,11 @@ export default function Vencimentos({ base }: { base: Base }) {
               {fixas.map((f) => (
                 <li key={f.id} className="coluna">
                   <div className="linha-item">
-                    <div className="item-txt"><strong>{f.descricao}</strong><span className="mut sm">Todo dia {f.dia_vencimento} · {nomeCat(f.categoria_id)} · {ORIGENS.find((o) => o.id === f.forma)?.nome ?? ''}</span></div>
+                    <div className="item-txt"><strong>{f.descricao}</strong><span className="mut sm">Todo dia {f.dia_vencimento} · {nomeCat(f.categoria_id)} · {nomeForma(f.forma)}{f.forma === 'pix' && f.pix_chave ? ` · ${f.beneficiario ? f.beneficiario + ' · ' : ''}${f.pix_chave}` : ''}</span></div>
                     <span className="valor">{f.valor != null ? brl(f.valor) : '—'}</span>
                   </div>
                   <div className="linha acoes-item">
-                    <button className="link" onClick={() => setFormFixa({ id: f.id, descricao: f.descricao, valor: f.valor != null ? String(f.valor).replace('.', ',') : '', dia: String(f.dia_vencimento), categoria_id: f.categoria_id ?? '', forma: f.forma ?? 'boleto', conta_id: f.conta_id ?? '' })}>Editar</button>
+                    <button className="link" onClick={() => setFormFixa({ id: f.id, descricao: f.descricao, valor: f.valor != null ? String(f.valor).replace('.', ',') : '', dia: String(f.dia_vencimento), categoria_id: f.categoria_id ?? '', forma: f.forma ?? 'boleto', conta_id: f.conta_id ?? '', pixChave: f.pix_chave ?? '', beneficiario: f.beneficiario ?? '' })}>Editar</button>
                     {confirma === f.id ? <button className="link perigo-txt" onClick={() => excluirFixa(f.id)}>Confirmar exclusão</button> : <button className="link" onClick={() => setConfirma(f.id)}>Excluir</button>}
                   </div>
                 </li>

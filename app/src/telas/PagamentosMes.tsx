@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import FormaPagamento from './FormaPagamento'
 import { supabase, brl } from '../lib/supabase'
 import type { Base } from '../lib/dados'
 import { fmtData, hoje, numero } from '../lib/dados'
@@ -6,7 +7,7 @@ import { faturaDaCompetencia, faturaDe } from '../lib/financas'
 
 const MESES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro']
 type Item = { id: string; nome: string; valor: number | null; vencimento: string | null; pago: boolean; pago_em: string | null; tipo: 'conta' | 'fatura' | 'fixo' | 'lancado'; categoria_id?: string; atraso?: boolean }
-type Informar = { categoria_id: string; nome: string; valor: string; vencimento: string; pago: boolean | null; sugValor: number | null; sugDatas: string[] }
+type Informar = { categoria_id: string; nome: string; valor: string; vencimento: string; pago: boolean | null; sugValor: number | null; sugDatas: string[]; forma: string; pixChave: string; beneficiario: string }
 const mesNome = (iso: string) => MESES[Number(iso.slice(5, 7)) - 1].toLowerCase()
 
 // Visão do mês: tudo o que vence no mês (contas e faturas de cartão), o que já foi pago e o que falta.
@@ -77,13 +78,14 @@ export default function PagamentosMes({ base }: { base: Base }) {
     if (!informar.vencimento) { setErro('Escolha o vencimento.'); return }
     // Vencimento já passou: precisa saber se foi paga.
     if (informar.vencimento < hj && informar.pago == null) { setErro('Essa conta já foi paga? Escolha Sim ou Não.'); return }
+    if (informar.forma === 'pix' && !informar.pago && !informar.pixChave.trim()) { setErro('Informe a chave Pix de quem recebe.'); return }
     if (informar.pago) {
       if (!valor) { setErro('Para registrar como paga, informe o valor.'); return }
-      const { error } = await supabase.from('lancamentos').insert({ tipo: 'despesa', descricao: informar.nome, estabelecimento: informar.nome, valor, data: informar.vencimento, categoria_id: informar.categoria_id, origem: 'boleto', status_categoria: 'confirmada', categorizado_por: 'manual' })
+      const { error } = await supabase.from('lancamentos').insert({ tipo: 'despesa', descricao: informar.nome, estabelecimento: informar.nome, valor, data: informar.vencimento, categoria_id: informar.categoria_id, origem: informar.forma, status_categoria: 'confirmada', categorizado_por: 'manual' })
       if (error) { setErro('Não foi possível salvar.'); return }
       setInformar(null); carregar(); return
     }
-    const { error } = await supabase.from('vencimentos').insert({ descricao: informar.nome, valor, vencimento: informar.vencimento, categoria_id: informar.categoria_id, status: 'aberta' })
+    const { error } = await supabase.from('vencimentos').insert({ descricao: informar.nome, valor, vencimento: informar.vencimento, categoria_id: informar.categoria_id, status: 'aberta', forma: informar.forma, pix_chave: informar.forma === 'pix' ? informar.pixChave.trim() : null, beneficiario: informar.forma === 'pix' || informar.forma === 'dinheiro' ? informar.beneficiario.trim() || null : null })
     if (error) { setErro('Não foi possível salvar.'); return }
     setInformar(null); carregar()
   }
@@ -93,14 +95,14 @@ export default function PagamentosMes({ base }: { base: Base }) {
   // Abre o "Informar" já com opções para tocar: o valor da última conta e datas no mesmo dia do último vencimento.
   async function abrirInformar(i: Item) {
     setErro('')
-    const ini: Informar = { categoria_id: i.categoria_id!, nome: i.nome, valor: '', vencimento: '', pago: null, sugValor: null, sugDatas: [] }
+    const ini: Informar = { categoria_id: i.categoria_id!, nome: i.nome, valor: '', vencimento: '', pago: null, sugValor: null, sugDatas: [], forma: 'boleto', pixChave: '', beneficiario: '' }
     setInformar(ini)
-    const { data } = await supabase.from('vencimentos').select('valor,vencimento').is('excluido_em', null).eq('categoria_id', i.categoria_id!).order('vencimento', { ascending: false }).limit(1)
+    const { data } = await supabase.from('vencimentos').select('valor,vencimento,forma,pix_chave,beneficiario').is('excluido_em', null).eq('categoria_id', i.categoria_id!).order('vencimento', { ascending: false }).limit(1)
     const ult = data?.[0]
     const [yy, mm] = mes.split('-').map(Number)
     const dia = ult ? Number(ult.vencimento.slice(8, 10)) : null
     const naData = (k: number) => { const d = new Date(yy, mm - 1 + k, 1); const ultimo = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(Math.min(dia!, ultimo)).padStart(2, '0')}` }
-    setInformar((x) => x && x.categoria_id === ini.categoria_id ? { ...x, sugValor: ult?.valor != null ? Number(ult.valor) : null, sugDatas: dia ? [naData(0), naData(-1)] : [] } : x)
+    setInformar((x) => x && x.categoria_id === ini.categoria_id ? { ...x, sugValor: ult?.valor != null ? Number(ult.valor) : null, sugDatas: dia ? [naData(0), naData(-1)] : [], forma: ult?.forma ?? x.forma, pixChave: ult?.pix_chave ?? x.pixChave, beneficiario: ult?.beneficiario ?? x.beneficiario } : x)
   }
 
   const [y, m] = mes.split('-').map(Number)
@@ -162,6 +164,7 @@ export default function PagamentosMes({ base }: { base: Base }) {
                       <button type="button" className={informar.pago === false ? 'on' : ''} onClick={() => setInformar({ ...informar, pago: false })}>Não, está atrasada</button>
                     </div>
                   )}
+                  <FormaPagamento forma={informar.forma} pixChave={informar.pixChave} beneficiario={informar.beneficiario} onChange={(x) => setInformar({ ...informar, ...x })} />
                   {erro && <p className="erro sm">{erro}</p>}
                   <div className="linha"><button className="pri" onClick={salvarInformado}>Salvar</button><button className="sec" onClick={() => setInformar(null)}>Cancelar</button></div>
                 </div>
