@@ -70,6 +70,9 @@ function AnexoImg({ caminho }: { caminho: string }) {
   return url ? <img src={url} alt="Anexo enviado" /> : <span className="arq">🖼️ Imagem</span>
 }
 
+// Lido ao carregar o app (antes do PIN e antes de a URL ser limpa): o app foi aberto pelo "Compartilhar"?
+let veioDeCompartilhar = new URLSearchParams(window.location.search).has('compartilhado')
+
 export default function Captura({ base, iaAtiva, onSalvo, meuNome, meuId }: { base: Base; iaAtiva: boolean; onSalvo: () => void; meuNome: string; meuId: string }) {
   const [texto, setTexto] = useState('')
   const [arquivo, setArquivo] = useState<File | null>(null)
@@ -250,8 +253,8 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome, meuId }: { ba
   // Arquivo recebido pelo "Compartilhar" do celular: anexa e manda direto para o Assessor ler e conferir se já foi lançado.
   const [enviarCompartilhado, setEnviarCompartilhado] = useState(false)
   useEffect(() => {
-    if (!new URLSearchParams(window.location.search).has('compartilhado') || !('caches' in window)) return
-    history.replaceState(null, '', '/')
+    if (!veioDeCompartilhar || !('caches' in window)) return
+    veioDeCompartilhar = false
     ;(async () => {
       const cache = await caches.open('compartilhado')
       const rArq = await cache.match('/compartilhado/arquivo'), rTxt = await cache.match('/compartilhado/texto')
