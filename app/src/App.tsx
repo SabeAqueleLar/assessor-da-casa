@@ -51,6 +51,6 @@ export default function App() {
   if (!sessao) return <Login />
   if (recuperando) return <NovaSenha onFim={() => setRecuperando(false)} />
   if (!desbloqueado)
-    return <Pin email={sessao.user.email ?? ''} onOk={() => { ultimaAtividade.current = Date.now(); setDesbloqueado(true) }} />
+    return <Pin email={sessao.user.email ?? ''} uid={sessao.user.id} onOk={() => { ultimaAtividade.current = Date.now(); setDesbloqueado(true) }} />
   return <Shell sessao={sessao} onBloquear={bloquear} />
 }

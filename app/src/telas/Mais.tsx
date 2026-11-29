@@ -5,6 +5,7 @@ import { fmtData, fmtDataHora } from '../lib/dados'
 import Reembolsos from './Reembolsos'
 import Sazonais from './Sazonais'
 import { ativarPush, desativarPush, enviarTeste, estadoPush } from '../lib/notificacoes'
+import { ativarBio, bioAtivaAqui, bioDisponivel, desativarBio } from '../lib/biometria'
 
 type ItemLixeira = { tabela: 'lancamentos' | 'regras' | 'contas_bancarias' | 'receitas_previstas' | 'sazonais' | 'cartoes' | 'contas_fixas' | 'grupos' | 'categorias'; id: string; tipo: string; titulo: string; sub: string; excluido_em: string }
 
@@ -14,6 +15,22 @@ export default function Mais({ base, recarregarBase, iaAtiva }: { base: Base; re
   const [confirmaApagar, setConfirmaApagar] = useState<string | null>(null)
   const [push, setPush] = useState<string>('…')
   const [msgPush, setMsgPush] = useState('')
+  const [uid, setUid] = useState('')
+  const [bio, setBio] = useState<'…' | 'ativa' | 'inativa' | 'sem_suporte'>('…')
+  const [msgBio, setMsgBio] = useState('')
+  useEffect(() => {
+    supabase.auth.getUser().then(async ({ data }) => {
+      const id = data.user?.id ?? ''
+      setUid(id)
+      setBio(bioAtivaAqui(id) ? 'ativa' : (await bioDisponivel()) ? 'inativa' : 'sem_suporte')
+    })
+  }, [])
+  async function ligarBio() {
+    setMsgBio('')
+    try { await ativarBio(uid); setBio('ativa') }
+    catch (e) { setMsgBio((e as { name?: string })?.name === 'NotAllowedError' ? 'Ativação cancelada.' : 'Não foi possível ativar a digital.') }
+  }
+  async function desligarBio() { await desativarBio(uid); setBio('inativa') }
   // Se o celular já está inscrito, reenvia a inscrição ao servidor (garante que ela exista lá).
   useEffect(() => { estadoPush().then(async (e) => { if (e === 'ativo') await ativarPush(); setPush(e) }).catch(() => setPush('sem_suporte')) }, [])
   async function ligar() { setMsgPush(''); const e = await ativarPush(); setMsgPush(e ?? 'Notificações ativadas neste celular.'); setPush(await estadoPush()) }
@@ -140,6 +157,14 @@ export default function Mais({ base, recarregarBase, iaAtiva }: { base: Base; re
         {push === 'bloqueado' && <p className="erro sm">Bloqueadas no navegador. Libere em Configurações do Android › Apps › Chrome (ou Assessor) › Notificações.</p>}
         {push === 'sem_suporte' && <p className="mut sm">Este navegador não suporta notificações. No Android, abra pelo Chrome ou pelo app instalado.</p>}
         {msgPush && <p className="sm">{msgPush}</p>}
+      </div>
+      <div className="cartao">
+        <h2>Digital</h2>
+        <p className="mut sm">Abre o app com a digital deste celular. O PIN continua valendo se a digital falhar.</p>
+        {bio === 'ativa' && <div className="linha"><span className="ok sm">Ativa neste celular</span><button className="link" onClick={desligarBio}>Desativar</button></div>}
+        {bio === 'inativa' && <button className="pri" onClick={ligarBio}>Ativar digital neste celular</button>}
+        {bio === 'sem_suporte' && <p className="mut sm">Este celular ou navegador não oferece desbloqueio por digital.</p>}
+        {msgBio && <p className="sm">{msgBio}</p>}
       </div>
       <div className="cartao">
         <h2>Inteligência artificial</h2>

@@ -1,22 +1,54 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
+import { ativarBio, bioAtivaAqui, bioDisponivel, entrarComBio, ofertaRecusada, recusarOferta } from '../lib/biometria'
 
-type Etapa = 'carregando' | 'verificar' | 'criar' | 'confirmar' | 'senha'
+type Etapa = 'carregando' | 'verificar' | 'criar' | 'confirmar' | 'senha' | 'oferecer'
 
-export default function Pin({ email, onOk }: { email: string; onOk: () => void }) {
+export default function Pin({ email, uid, onOk: liberar }: { email: string; uid: string; onOk: () => void }) {
   const [etapa, setEtapa] = useState<Etapa>('carregando')
   const [pin, setPin] = useState('')
   const [primeiro, setPrimeiro] = useState('')
   const [senha, setSenha] = useState('')
   const [erro, setErro] = useState('')
   const [ocupado, setOcupado] = useState(false)
+  const [temBio, setTemBio] = useState(() => bioAtivaAqui(uid))
+  const tentouBio = useRef(false)
+
+  async function usarBio() {
+    setErro(''); setOcupado(true)
+    try { await entrarComBio(uid); liberar() }
+    catch (e) {
+      setTemBio(bioAtivaAqui(uid))
+      const nome = (e as { name?: string })?.name
+      if (nome !== 'NotAllowedError' && nome !== 'AbortError') setErro('Não foi possível usar a digital. Digite o PIN.')
+    }
+    finally { setOcupado(false) }
+  }
+
+  // Depois do PIN certo: oferece ativar a digital neste celular (uma vez).
+  async function onOk() {
+    if (!bioAtivaAqui(uid) && !ofertaRecusada(uid) && await bioDisponivel()) { setPin(''); setEtapa('oferecer'); return }
+    liberar()
+  }
+
+  async function aceitarBio() {
+    setErro(''); setOcupado(true)
+    try { await ativarBio(uid); liberar() }
+    catch (e) {
+      const nome = (e as { name?: string })?.name
+      setErro(nome === 'NotAllowedError' ? 'Ativação cancelada.' : 'Não foi possível ativar a digital neste celular.')
+    }
+    finally { setOcupado(false) }
+  }
 
   useEffect(() => {
     supabase.rpc('tem_pin').then(({ data, error }) => {
       if (error) { setErro('Sua conta ainda não tem acesso ao app.'); setEtapa('verificar'); return }
       setEtapa(data ? 'verificar' : 'criar')
+      // Abre a digital sozinha ao entrar na tela, se estiver ativa neste celular.
+      if (data && bioAtivaAqui(uid) && !tentouBio.current) { tentouBio.current = true; usarBio() }
     })
-  }, [])
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   async function concluir(valor: string) {
     setErro('')
@@ -68,13 +100,20 @@ export default function Pin({ email, onOk }: { email: string; onOk: () => void }
     setPin(''); setEtapa('criar')
   }
 
-  const titulo = { carregando: '', verificar: 'Digite seu PIN', criar: 'Crie um PIN de 4 dígitos', confirmar: 'Repita o PIN', senha: 'Confirme sua senha' }[etapa]
+  const titulo = { carregando: '', verificar: 'Digite seu PIN', criar: 'Crie um PIN de 4 dígitos', confirmar: 'Repita o PIN', senha: 'Confirme sua senha', oferecer: 'Desbloquear com a digital?' }[etapa]
 
   return (
     <main className="tela-centro">
       <div className="cartao pin">
         <h1>{titulo}</h1>
-        {etapa === 'senha' ? (
+        {etapa === 'oferecer' ? (
+          <div className="form">
+            <p className="mut">Da próxima vez, abra o app com a digital deste celular. O PIN continua valendo se a digital falhar.</p>
+            {erro && <p className="erro" role="alert">{erro}</p>}
+            <button className="pri" disabled={ocupado} onClick={aceitarBio}>Ativar digital</button>
+            <button className="link" disabled={ocupado} onClick={() => { recusarOferta(uid); liberar() }}>Agora não</button>
+          </div>
+        ) : etapa === 'senha' ? (
           <form onSubmit={reconfirmarSenha} className="form">
             <label>Senha da conta<input type="password" autoComplete="current-password" required value={senha} onChange={(e) => setSenha(e.target.value)} /></label>
             {erro && <p className="erro" role="alert">{erro}</p>}
@@ -93,6 +132,7 @@ export default function Pin({ email, onOk }: { email: string; onOk: () => void }
                 : <span key={`vazio-${i}`} aria-hidden="true" />)}
             </div>
             <div className="links">
+              {etapa === 'verificar' && temBio && <button className="link" disabled={ocupado} onClick={usarBio}>Usar digital</button>}
               {etapa === 'verificar' && <button className="link" onClick={() => { setErro(''); setEtapa('senha') }}>Esqueci o PIN</button>}
               <button className="link" onClick={() => supabase.auth.signOut()}>Sair da conta</button>
             </div>
