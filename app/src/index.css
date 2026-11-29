@@ -258,3 +258,39 @@ input[type=checkbox] { accent-color: var(--green); width: 20px; height: 20px; mi
   .anexo-btn { font-size: 11px; }
 }
 @media (max-width: 420px) { .item-var { grid-template-columns: 1fr 1fr; } }
+
+/* ---------- Assessor em formato de chat */
+.chat { display: grid; gap: 12px; min-height: calc(100dvh - 230px); align-content: end; }
+.chat-msgs { display: flex; flex-direction: column; gap: 8px; padding-bottom: 4px; }
+.bolha { max-width: 85%; padding: 10px 13px; border-radius: 18px; font-size: 15px; line-height: 1.45; word-wrap: break-word; animation: entra .18s ease-out; }
+.bolha.assessor { align-self: flex-start; background: var(--card); border: 1px solid var(--line); border-bottom-left-radius: 6px; }
+.bolha.eu { align-self: flex-end; background: #0f5c33; color: #f4f6f8; border-bottom-right-radius: 6px; }
+.bolha.ok { border-color: rgba(22,219,101,.5); color: var(--green); }
+.bolha.erro { border-color: rgba(229,72,77,.5); }
+.bolha img { display: block; max-width: 220px; max-height: 260px; border-radius: 12px; margin-bottom: 6px; object-fit: cover; }
+.bolha .arq { display: block; font-size: 14px; font-weight: 600; margin-bottom: 4px; }
+@keyframes entra { from { opacity: 0; transform: translateY(6px); } }
+.digitando { display: inline-flex; gap: 4px; padding: 4px 2px; }
+.digitando i { width: 7px; height: 7px; border-radius: 50%; background: var(--mut); animation: pisca 1s infinite; }
+.digitando i:nth-child(2) { animation-delay: .15s; } .digitando i:nth-child(3) { animation-delay: .3s; }
+@keyframes pisca { 50% { opacity: .25; transform: translateY(-2px); } }
+
+.composer { position: sticky; bottom: calc(76px + env(safe-area-inset-bottom)); z-index: 15; display: grid; gap: 8px; padding-top: 8px; background: linear-gradient(180deg, transparent, var(--bg) 30%); }
+.barra-msg { display: flex; align-items: flex-end; gap: 8px; }
+.barra-msg textarea { flex: 1; min-height: 48px; max-height: 140px; field-sizing: content; resize: none; border: 1px solid var(--line); border-radius: 24px; background: var(--card); color: var(--ink); font: inherit; font-size: 16px; padding: 12px 16px; }
+.barra-msg textarea:focus { outline: none; border-color: var(--green); }
+.clipe { width: 48px; height: 48px; flex: none; border: 1px solid var(--line); border-radius: 50%; background: var(--card); color: var(--mut); display: grid; place-items: center; padding: 0; }
+.redondo { width: 52px; height: 52px; flex: none; border: 0; border-radius: 50%; background: var(--green); color: #0c1a12; display: grid; place-items: center; padding: 0; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; transition: transform .12s; }
+.redondo:disabled { opacity: .45; }
+.redondo.mic.ativo { transform: scale(1.35); background: var(--red); color: #fff; box-shadow: 0 0 0 8px rgba(229,72,77,.18); }
+.gravacao { flex: 1; min-height: 48px; display: flex; align-items: center; gap: 10px; padding: 0 14px; border-radius: 24px; background: var(--card); border: 1px solid var(--line); overflow: hidden; }
+.gravacao .tempo { font-variant-numeric: tabular-nums; font-weight: 600; }
+.gravacao .transcricao { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--mut); font-size: 14px; }
+.gravacao .cancelar { white-space: nowrap; }
+.ponto-rec { width: 10px; height: 10px; border-radius: 50%; background: var(--red); animation: pisca 1s infinite; flex: none; }
+.clipe-menu { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 18px; background: var(--card); animation: entra .15s ease-out; }
+.clipe-menu button { display: grid; justify-items: center; gap: 6px; border: 0; background: none; color: var(--ink); font-size: 12px; font-weight: 600; padding: 6px 2px; }
+.clipe-menu button span { font-size: 22px; width: 48px; height: 48px; border-radius: 50%; background: var(--fill); display: grid; place-items: center; }
+.composer .anexado { background: var(--card); }
+.composer .anexado img { width: 44px; height: 44px; object-fit: cover; border-radius: 8px; }
+.dica { margin: 0; color: var(--mut); text-align: center; }
