@@ -215,7 +215,7 @@ export default function Vencimentos({ base }: { base: Base }) {
           return (
             <li key={v.id} className="coluna">
               <div className="linha-item">
-                <div className="item-txt"><strong>{v.descricao}</strong><span className="mut sm">{v.origem === 'email' ? '📧 ' : ''}{nomeCat(v.categoria_id) || 'sem categoria'} · vence {fmtData(v.vencimento)} · <span className={s.classe}>{s.rotulo}</span></span></div>
+                <div className="item-txt"><strong>{v.descricao}</strong><span className="mut sm">{v.origem === 'email' ? '📧 ' : ''}{nomeCat(v.categoria_id) || 'sem categoria'}{s.rotulo.includes(fmtData(v.vencimento)) ? '' : ` · vence ${fmtData(v.vencimento)}`} · <span className={s.classe}>{s.rotulo}</span></span></div>
                 <span className="valor">{v.valor != null ? brl(v.valor) : '—'}</span>
               </div>
 

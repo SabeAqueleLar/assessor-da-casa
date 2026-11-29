@@ -339,3 +339,4 @@ input[type=checkbox] { accent-color: var(--green); width: 20px; height: 20px; mi
 .pm-lista li.sem-info .pm-nome small { font-style: italic; }
 .pm-lista li .link { padding: 0; white-space: nowrap; }
 .pm-informar { flex: 1; display: grid; gap: 8px; }
+.pm-sub { margin: 10px 0 2px; }

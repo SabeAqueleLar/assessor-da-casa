@@ -12,6 +12,7 @@ export default function PagamentosMes({ base }: { base: Base }) {
   const [mes, setMes] = useState(() => hoje().slice(0, 7))
   const [itens, setItens] = useState<Item[]>([])
   const [verPagas, setVerPagas] = useState(false)
+  const [proximos, setProximos] = useState<Item[]>([])
   const [informar, setInformar] = useState<{ categoria_id: string; nome: string; valor: string; vencimento: string } | null>(null)
   const [erro, setErro] = useState('')
   const hj = hoje()
@@ -21,14 +22,21 @@ export default function PagamentosMes({ base }: { base: Base }) {
     const fim = `${mes}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}`
     const ini3 = new Date(y, m - 4, 1)
     const desde = `${ini3.getFullYear()}-${String(ini3.getMonth() + 1).padStart(2, '0')}-01`
-    const [v, f, l, g] = await Promise.all([
+    const prox = new Date(y, m, 1)
+    const mesProx = `${prox.getFullYear()}-${String(prox.getMonth() + 1).padStart(2, '0')}`
+    const fimProx = `${mesProx}-${String(new Date(prox.getFullYear(), prox.getMonth() + 1, 0).getDate()).padStart(2, '0')}`
+    const [v, f, l, g, vp] = await Promise.all([
       supabase.from('vencimentos').select('id,descricao,valor,vencimento,status,pago_em,categoria_id').is('excluido_em', null).gte('vencimento', `${mes}-01`).lte('vencimento', fim),
       supabase.from('faturas').select('id,cartao_id,competencia,status,pago_em').is('excluido_em', null).eq('competencia', `${mes}-01`),
       base.cartoes.length
         ? supabase.from('lancamentos').select('cartao_id,valor,data,tipo').is('excluido_em', null).not('cartao_id', 'is', null).gte('data', desde).lte('data', fim)
         : Promise.resolve({ data: [] as { cartao_id: string; valor: number; data: string; tipo: string }[] }),
       supabase.from('lancamentos').select('categoria_id,valor,data').is('excluido_em', null).eq('tipo', 'despesa').is('vencimento_id', null).gte('data', `${mes}-01`).lte('data', fim),
+      // Contas do mês seguinte que já chegaram (ex.: boleto de dezembro recebido em novembro).
+      supabase.from('vencimentos').select('id,descricao,valor,vencimento,status,pago_em,categoria_id,criado_em').is('excluido_em', null).gte('vencimento', `${mesProx}-01`).lte('vencimento', fimProx),
     ])
+    const chegaram = (vp.data ?? []).filter((x) => x.criado_em && x.criado_em.slice(0, 10) <= fim)
+    setProximos(chegaram.map((x) => ({ id: x.id, nome: x.descricao, valor: x.valor != null ? Number(x.valor) : null, vencimento: x.vencimento, pago: x.status === 'paga', pago_em: x.pago_em, tipo: 'conta' as const })))
     const lista: Item[] = (v.data ?? []).map((x) => ({ id: x.id, nome: x.descricao, valor: x.valor != null ? Number(x.valor) : null, vencimento: x.vencimento, pago: x.status === 'paga', pago_em: x.pago_em, tipo: 'conta' }))
     for (const c of base.cartoes) {
       const fat = faturaDaCompetencia(c, `${mes}-01`)
@@ -42,6 +50,8 @@ export default function PagamentosMes({ base }: { base: Base }) {
     const fixos = base.grupos.filter((x) => /custos? fixos?/i.test(x.nome)).map((x) => x.id)
     for (const c of base.categorias.filter((x) => x.tipo === 'despesa' && x.conta_mensal !== false && x.grupo_id && fixos.includes(x.grupo_id))) {
       if ((v.data ?? []).some((x) => x.categoria_id === c.id)) continue
+      // Já chegou a conta desta categoria para o mês seguinte: não pede para informar de novo.
+      if (chegaram.some((x) => x.categoria_id === c.id)) continue
       const lancs = (g.data ?? []).filter((x) => x.categoria_id === c.id)
       if (lancs.length) {
         const ult = lancs.map((x) => x.data).sort().at(-1)!
@@ -126,6 +136,18 @@ export default function PagamentosMes({ base }: { base: Base }) {
             </li>
           ))}
         </ul>
+        {proximos.length > 0 && <>
+          <p className="mut sm pm-sub">Já chegaram para {MESES[m % 12].toLowerCase()} (contam no mês que vem):</p>
+          <ul className="pm-lista">
+            {proximos.map((i) => (
+              <li key={i.id} className={i.pago ? 'paga' : ''}>
+                <span className="pm-marca" aria-hidden>{i.pago ? '✓' : '○'}</span>
+                <span className="pm-nome">{i.nome}<small className="mut">{i.pago ? `pago${i.pago_em ? ` em ${fmtData(i.pago_em)}` : ''}` : `vence ${fmtData(i.vencimento!)}${i.valor == null ? ' · falta o valor' : ''}`}</small></span>
+                <span className="pm-valor">{i.valor != null ? brl(i.valor) : '—'}</span>
+              </li>
+            ))}
+          </ul>
+        </>}
         {pagas.length > 0 && <button className="link" onClick={() => setVerPagas(!verPagas)}>{verPagas ? 'Ocultar as pagas' : `Ver as ${pagas.length} pagas`}</button>}
         {abertas.length > 0 && <p className="mut sm">Para marcar como paga, use "Paguei" em Vencimentos ou na fatura do cartão, com o comprovante.</p>}
       </>}
