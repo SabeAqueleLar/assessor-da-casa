@@ -222,6 +222,21 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome }: { base: Bas
     onSalvo()
   }
 
+  function interpretarLocal(msg: string): SugestaoIa {
+    const t = normalizar(msg)
+    const num = msg.match(/(?:r\$\s*)?(\d{1,3}(?:\.\d{3})*(?:,\d{1,2})|\d+(?:[.,]\d{1,2})?)/i)
+    const valor = num ? numero(num[1]) : null
+    const tipo: SugestaoIa['tipo'] = /\b(recebi|receb|salario|entrou|reembolso|pix recebido|caiu)\b/.test(t) ? 'receita' : 'despesa'
+    const origem = /\bpix\b/.test(t) ? 'pix' : /\bdebito\b/.test(t) ? 'debito' : /\b(credito|cartao)\b/.test(t) ? 'cartao' : /\bdinheiro\b/.test(t) ? 'dinheiro' : /\bboleto\b/.test(t) ? 'boleto' : null
+    const d = new Date(); if (/\bontem\b/.test(t)) d.setDate(d.getDate() - 1)
+    const data = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+    const lugar = msg.replace(num?.[0] ?? '', ' ')
+      .replace(/\b(gastei|paguei|comprei|recebi|reais|real|r\$|no|na|nos|nas|em|de|do|da|com|pelo|pela|hoje|ontem|pix|d[ée]bito|cr[ée]dito|cart[ãa]o|dinheiro|boleto)\b/gi, ' ')
+      .replace(/\s+/g, ' ').trim()
+    const cat = base.categorias.find((c) => c.tipo === tipo && t.includes(normalizar(c.nome)))
+    return { tipo, valor, descricao: lugar ? lugar.charAt(0).toUpperCase() + lugar.slice(1) : 'Comprovante', estabelecimento: lugar || null, data, categoria: cat?.nome ?? null, origem, duvida: false }
+  }
+
   async function iniciarLanc(r: SugestaoIa, arq: File | null) {
     let anexo_path: string | null = null
     if (arq) { try { anexo_path = await enviarAnexo(arq) } catch { add({ de: 'assessor', texto: 'Não consegui guardar o anexo, mas sigo com o lançamento.', tom: 'erro' }) } }
@@ -342,10 +357,12 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome }: { base: Bas
       pergunta = null
     }
     if (!iaAtiva) {
-      add({ de: 'assessor', texto: 'A leitura automática ainda está desligada. Abri o lançamento para você completar.' })
-      if (holerite) { await abrirHolerite(arq, null, null, 'Informe o valor líquido e confira.'); return }
-      ultimaSugestao.current = null
-      setEtapa({ modo: 'form', sugestao: null, arquivo: arq, descricao: msg, aviso: 'Confira e complete os campos.' })
+      if (holerite) {
+        add({ de: 'assessor', texto: 'A leitura automática ainda está desligada. Abri o holerite para você completar.' })
+        await abrirHolerite(arq, null, null, 'Informe o valor líquido e confira.'); return
+      }
+      // Sem IA: entende o básico da mensagem no próprio celular e pergunta o resto no chat.
+      await iniciarLanc(interpretarLocal(msg), arq)
       return
     }
     setLendo(true)
@@ -424,7 +441,7 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome }: { base: Bas
       <div className="chat-msgs" aria-live="polite">
         <div className="bolha assessor">
           Oi{meuNome ? `, ${meuNome}` : ''}! Me conte o que entrou ou saiu: escreva, <strong>segure o microfone</strong> para falar, ou mande um print, comprovante, PDF ou holerite pelo clipe.
-          {!iaAtiva && <span className="mut sm"> A leitura automática está desligada: eu abro o lançamento para você completar.</span>}
+          {!iaAtiva && <span className="mut sm"> Enquanto a IA está desligada, entendo valor, lugar e forma de pagamento do texto e pergunto o resto.</span>}
         </div>
         {msgs.map((m) => (
           <div key={m.id} className={`bolha ${m.de}${m.tom ? ' ' + m.tom : ''}${m.lanc ? ' com-lanc' : ''}`}>
