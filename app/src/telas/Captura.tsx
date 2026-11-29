@@ -309,13 +309,20 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome }: { base: Bas
     }
   }
 
+  // Lixeirinha: apaga o que o Assessor entendeu (lançado ou ainda incompleto) para mandar de novo.
   async function desfazer(msgId: number) {
     const l = lancs.get(msgId)
-    if (!l || l.estado !== 'salvo') return
-    await supabase.from('lancamentos').update({ excluido_em: new Date().toISOString() }).in('id', l.ids)
-    l.estado = 'desfeito'; redesenhar()
-    add({ de: 'assessor', texto: 'Desfeito. Ficou na Lixeira, caso precise recuperar.' })
-    onSalvo()
+    if (!l || (l.estado !== 'salvo' && l.estado !== 'pendente')) return
+    const estavaSalvo = l.estado === 'salvo'
+    if (estavaSalvo) {
+      const { error } = await supabase.from('lancamentos').update({ excluido_em: new Date().toISOString() }).in('id', l.ids)
+      if (error) { add({ de: 'assessor', texto: 'Não consegui apagar agora. Tente de novo.', tom: 'erro' }); return }
+    }
+    if (pergunta?.msgId === msgId) pergunta = null
+    l.estado = 'desfeito'; l.falta = null; redesenhar()
+    setMsgs((v) => v.map((m) => (m.botoes?.some((b) => b.acao.endsWith(`:${msgId}`)) ? { ...m, botoes: undefined } : m)))
+    add({ de: 'assessor', texto: estavaSalvo ? 'Apagado (fica na Lixeira, se precisar). Pode mandar de novo.' : 'Apagado. Pode mandar de novo.' })
+    if (estavaSalvo) onSalvo()
   }
 
   async function clicarBotao(m: Msg, b: Botao) {

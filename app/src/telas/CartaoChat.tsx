@@ -92,10 +92,15 @@ export default function CartaoChat({ base, l, onMudar, onDesfazer }: {
         )}
       </div>
       <div className="lanc-rodape sm">
-        {l.estado === 'salvo' && <><span className="ok">✓ Lançado</span><button type="button" className="link" onClick={onDesfazer}>Desfazer</button></>}
+        {l.estado === 'salvo' && <span className="ok">✓ Lançado</span>}
         {l.estado === 'salvando' && <span className="mut">Salvando…</span>}
         {l.estado === 'pendente' && <span className="mut">Falta uma informação para lançar</span>}
-        {l.estado === 'desfeito' && <span className="mut">Desfeito</span>}
+        {l.estado === 'desfeito' && <span className="mut">Apagado</span>}
+        {(l.estado === 'salvo' || l.estado === 'pendente') && (
+          <button type="button" className="lixeira" onClick={onDesfazer} aria-label="Apagar este lançamento" title="Apagar">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6" /></svg>
+          </button>
+        )}
       </div>
     </div>
   )
