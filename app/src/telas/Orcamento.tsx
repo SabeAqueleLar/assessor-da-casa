@@ -278,7 +278,59 @@ export default function Orcamento({ base, recarregarBase }: { base: Base; recarr
 
   return (
     <section className="pilha">
-      <div className="cartao hero">
+      {organizar && (
+        <GruposCategorias base={base} recarregarBase={recarregarBase} onFechar={() => setOrganizar(false)}
+          onAjustarPct={() => { setOrganizar(false); trocarVersao('personalizada'); abrirEdicaoPct(); document.getElementById('numeros-mes')?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }} />
+      )}
+
+      <div className="cartao">
+        <div className="cab"><h2>Por grupo</h2>
+          {editando ? <button className="pri" onClick={salvarLimites}>Salvar metas</button> : <button className="sec" onClick={() => setEditando(true)}>Metas por categoria</button>}
+        </div>
+        {!organizar && <button className="link" onClick={() => setOrganizar(true)}>+ Grupos e despesas: criar, renomear, mover</button>}
+        <ul className="grupos">
+          {grupos.map((g) => (
+            <li key={g.id}>
+              <button className="grupo-cab" onClick={() => setAberto(aberto === g.id ? '' : g.id)} aria-expanded={aberto === g.id || (aberto === null && g.risco > 1)}>
+                <span className="g-nome">{g.nome} <span className="mut sm">{g.pct}%{g.pct !== Number(g.pct_principal) ? <span className="ideal"> · ideal {Number(g.pct_principal)}%</span> : null}</span></span>
+                <span className="g-val">{brl(g.gasto)} <span className="mut sm">de {brl(g.meta)}{g.ajuste ? ' (reajustada)' : ''}</span></span>
+              </button>
+              <Comparativo {...comparativo(g.cats.map((c) => c.id), g.projecao)} mesAtual={mesAtual} nomeMesAnt={nomeMesAnt} nMeses={mesesComDados.length} />
+              <Barra gasto={g.gasto} meta={g.meta} projecao={g.projecao} ritmo={mesAtual ? ritmo : 1} />
+              {(aberto === g.id || editando || (aberto === null && g.risco > 1)) && (
+                <ul className="cats">
+                  {[...g.cats].sort((a, b) => risco(projCat(b.id), Number(b.limite ?? 0)) - risco(projCat(a.id), Number(a.limite ?? 0)) || projCat(b.id) - projCat(a.id)).map((c) => {
+                    const gc = porCategoria[c.id] ?? 0
+                    const lim = Number(c.limite ?? 0)
+                    const cmp = comparativo([c.id], projCat(c.id))
+                    if (!editando && !gc && !lim && !cmp.anterior && !cmp.media) return null
+                    return (
+                      <li key={c.id}>
+                        <div className="cat-cab">
+                          <span>{c.nome}</span>
+                          {editando
+                            ? <input className="lim" inputMode="decimal" aria-label={`Meta de ${c.nome}`} placeholder="sem meta" defaultValue={c.limite != null ? String(c.limite).replace('.', ',') : ''} onChange={(e) => setLimites({ ...limites, [c.id]: e.target.value })} />
+                            : <span>{brl(gc)}{lim ? <span className="mut sm"> de {brl(lim)}</span> : ''}</span>}
+                        </div>
+                        {!editando && <Barra gasto={gc} meta={lim} projecao={projCat(c.id)} ritmo={mesAtual ? ritmo : 1} />}
+                        {!editando && <Comparativo {...cmp} mesAtual={mesAtual} nomeMesAnt={nomeMesAnt} nMeses={mesesComDados.length} />}
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
+            </li>
+          ))}
+        </ul>
+        {semGrupo > 0 && <p className="mut sm">Sem categoria: {brl(semGrupo)}</p>}
+        {base.sazonais.length > 0 && (
+          <p className="mut sm">Reserva para gastos sazonais sugerida este mês: <strong>{brl(base.sazonais.filter((z) => z.data_estimada.slice(0, 7) >= mes).reduce((s, z) => s + provisaoMensal(Number(z.valor_previsto), z.data_estimada, `${mes}-01`).porMes, 0))}</strong> (detalhe em Mais › Gastos sazonais).</p>
+        )}
+        <p className="mut sm">As comparações usam a projeção do mês em curso contra o total do mês anterior e a média dos até 3 meses anteriores com lançamentos.</p>
+        <p className="mut sm">Na projeção, as contas fixas entram pelo valor (pagas pelo valor real, em aberto pelo previsto); só os demais gastos seguem o ritmo do mês.</p>
+      </div>
+
+      <div className="cartao hero" id="numeros-mes">
         <div className="cab">
           <button className="sec" onClick={() => mudarMes(-1)} aria-label="Mês anterior">‹</button>
           <h2 className="centro">{MESES[m - 1]} de {y}</h2>
@@ -331,22 +383,6 @@ export default function Orcamento({ base, recarregarBase }: { base: Base; recarr
         )}
       </div>
 
-      {renda === 0 && (
-        <div className="cartao destaque">
-          <h2>Cadastre a renda regular</h2>
-          <p className="mut sm">As metas de cada grupo são a % do método sobre a renda mensal regular (salários do dia 15 e do último dia). Cadastre um salário por vez.</p>
-          <form className="form" onSubmit={adicionarRenda}>
-            <div className="duas">
-              <label>Pessoa<select value={novaRenda.pessoa} onChange={(e) => setNovaRenda({ ...novaRenda, pessoa: e.target.value })}><option>Lucas</option><option>Thayla</option></select></label>
-              <label>Dia<select value={novaRenda.dia} onChange={(e) => setNovaRenda({ ...novaRenda, dia: e.target.value })}><option value="15">Dia 15</option><option value="31">Último dia</option></select></label>
-            </div>
-            <label>Valor líquido (R$)<input inputMode="decimal" value={novaRenda.valor} onChange={(e) => setNovaRenda({ ...novaRenda, valor: e.target.value })} /></label>
-            {erro && <p className="erro">{erro}</p>}
-            <button className="pri">Adicionar</button>
-          </form>
-        </div>
-      )}
-
       {renda > 0 && (atencao.length > 0 || temAjuste) && (
         <div className="cartao atencao">
           <h2>{atencao.length ? 'Pedem atenção' : 'Orçamento do mês'}</h2>
@@ -396,57 +432,21 @@ export default function Orcamento({ base, recarregarBase }: { base: Base; recarr
         </div>
       )}
 
-      {organizar && (
-        <GruposCategorias base={base} recarregarBase={recarregarBase} onFechar={() => setOrganizar(false)}
-          onAjustarPct={() => { setOrganizar(false); trocarVersao('personalizada'); abrirEdicaoPct(); window.scrollTo({ top: 0, behavior: 'smooth' }) }} />
-      )}
-
-      <div className="cartao">
-        <div className="cab"><h2>Por grupo</h2>
-          {editando ? <button className="pri" onClick={salvarLimites}>Salvar metas</button> : <button className="sec" onClick={() => setEditando(true)}>Metas por categoria</button>}
+      {renda === 0 && (
+        <div className="cartao destaque">
+          <h2>Cadastre a renda regular</h2>
+          <p className="mut sm">As metas de cada grupo são a % do método sobre a renda mensal regular (salários do dia 15 e do último dia). Cadastre um salário por vez.</p>
+          <form className="form" onSubmit={adicionarRenda}>
+            <div className="duas">
+              <label>Pessoa<select value={novaRenda.pessoa} onChange={(e) => setNovaRenda({ ...novaRenda, pessoa: e.target.value })}><option>Lucas</option><option>Thayla</option></select></label>
+              <label>Dia<select value={novaRenda.dia} onChange={(e) => setNovaRenda({ ...novaRenda, dia: e.target.value })}><option value="15">Dia 15</option><option value="31">Último dia</option></select></label>
+            </div>
+            <label>Valor líquido (R$)<input inputMode="decimal" value={novaRenda.valor} onChange={(e) => setNovaRenda({ ...novaRenda, valor: e.target.value })} /></label>
+            {erro && <p className="erro">{erro}</p>}
+            <button className="pri">Adicionar</button>
+          </form>
         </div>
-        {!organizar && <button className="link" onClick={() => setOrganizar(true)}>+ Grupos e despesas: criar, renomear, mover</button>}
-        <ul className="grupos">
-          {grupos.map((g) => (
-            <li key={g.id}>
-              <button className="grupo-cab" onClick={() => setAberto(aberto === g.id ? '' : g.id)} aria-expanded={aberto === g.id || (aberto === null && g.risco > 1)}>
-                <span className="g-nome">{g.nome} <span className="mut sm">{g.pct}%{g.pct !== Number(g.pct_principal) ? <span className="ideal"> · ideal {Number(g.pct_principal)}%</span> : null}</span></span>
-                <span className="g-val">{brl(g.gasto)} <span className="mut sm">de {brl(g.meta)}{g.ajuste ? ' (reajustada)' : ''}</span></span>
-              </button>
-              <Comparativo {...comparativo(g.cats.map((c) => c.id), g.projecao)} mesAtual={mesAtual} nomeMesAnt={nomeMesAnt} nMeses={mesesComDados.length} />
-              <Barra gasto={g.gasto} meta={g.meta} projecao={g.projecao} ritmo={mesAtual ? ritmo : 1} />
-              {(aberto === g.id || editando || (aberto === null && g.risco > 1)) && (
-                <ul className="cats">
-                  {[...g.cats].sort((a, b) => risco(projCat(b.id), Number(b.limite ?? 0)) - risco(projCat(a.id), Number(a.limite ?? 0)) || projCat(b.id) - projCat(a.id)).map((c) => {
-                    const gc = porCategoria[c.id] ?? 0
-                    const lim = Number(c.limite ?? 0)
-                    const cmp = comparativo([c.id], projCat(c.id))
-                    if (!editando && !gc && !lim && !cmp.anterior && !cmp.media) return null
-                    return (
-                      <li key={c.id}>
-                        <div className="cat-cab">
-                          <span>{c.nome}</span>
-                          {editando
-                            ? <input className="lim" inputMode="decimal" aria-label={`Meta de ${c.nome}`} placeholder="sem meta" defaultValue={c.limite != null ? String(c.limite).replace('.', ',') : ''} onChange={(e) => setLimites({ ...limites, [c.id]: e.target.value })} />
-                            : <span>{brl(gc)}{lim ? <span className="mut sm"> de {brl(lim)}</span> : ''}</span>}
-                        </div>
-                        {!editando && <Barra gasto={gc} meta={lim} projecao={projCat(c.id)} ritmo={mesAtual ? ritmo : 1} />}
-                        {!editando && <Comparativo {...cmp} mesAtual={mesAtual} nomeMesAnt={nomeMesAnt} nMeses={mesesComDados.length} />}
-                      </li>
-                    )
-                  })}
-                </ul>
-              )}
-            </li>
-          ))}
-        </ul>
-        {semGrupo > 0 && <p className="mut sm">Sem categoria: {brl(semGrupo)}</p>}
-        {base.sazonais.length > 0 && (
-          <p className="mut sm">Reserva para gastos sazonais sugerida este mês: <strong>{brl(base.sazonais.filter((z) => z.data_estimada.slice(0, 7) >= mes).reduce((s, z) => s + provisaoMensal(Number(z.valor_previsto), z.data_estimada, `${mes}-01`).porMes, 0))}</strong> (detalhe em Mais › Gastos sazonais).</p>
-        )}
-        <p className="mut sm">As comparações usam a projeção do mês em curso contra o total do mês anterior e a média dos até 3 meses anteriores com lançamentos.</p>
-        <p className="mut sm">Na projeção, as contas fixas entram pelo valor (pagas pelo valor real, em aberto pelo previsto); só os demais gastos seguem o ritmo do mês.</p>
-      </div>
+      )}
     </section>
   )
 }
