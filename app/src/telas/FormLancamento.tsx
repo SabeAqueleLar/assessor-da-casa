@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { supabase, brl } from '../lib/supabase'
 import type { Base, Lancamento, SugestaoIa } from '../lib/dados'
+import { avisar } from '../lib/aviso'
 import { acharRegra, enviarAnexo, hoje, iaInterpretar, normalizar, numero, somarMeses, ORIGENS, fmtData } from '../lib/dados'
 
 type Props = {
@@ -41,7 +42,15 @@ export default function FormLancamento({ base, iaAtiva, existente, onSalvo, onCa
   const [perguntaRegra, setPerguntaRegra] = useState<{ padrao: string; categoria_id: string; nome: string } | null>(null)
   const [ocupado, setOcupado] = useState(false)
   const [lendo, setLendo] = useState(false)
+  // Campos secundários ficam recolhidos; abrem sozinhos ao editar ou quando já vêm preenchidos.
+  const [maisOpcoes, setMaisOpcoes] = useState(() => !!existente)
 
+  const resumoOpcoes = [
+    data === hoje() ? 'hoje' : fmtData(data),
+    estab.trim() || null,
+    reembolso ? 'reembolso' : null,
+    arquivo ? 'com anexo' : null,
+  ].filter(Boolean).join(' · ')
   const categoriasTipo = useMemo(() => base.categorias.filter((c) => c.tipo === (tipo === 'receita' ? 'receita' : 'despesa')), [base.categorias, tipo])
   const nomeCat = (id: string) => base.categorias.find((c) => c.id === id)?.nome ?? ''
 
@@ -148,8 +157,14 @@ export default function FormLancamento({ base, iaAtiva, existente, onSalvo, onCa
         status_categoria: statusCat,
         categorizado_por: tipo === 'transferencia' ? 'manual' : fonte,
       }))
-      const { error } = await supabase.from('lancamentos').insert(linhas)
+      const { data: inseridos, error } = await supabase.from('lancamentos').insert(linhas).select('id')
       if (error) throw error
+      const ids = (inseridos ?? []).map((x: { id: string }) => x.id)
+      avisar(n > 1 ? `Lançado em ${n} parcelas` : `${tipo === 'receita' ? 'Receita lançada' : tipo === 'transferencia' ? 'Transferência lançada' : 'Lançado'}: ${brl(v)}`, async () => {
+        await supabase.from('lancamentos').update({ excluido_em: new Date().toISOString() }).in('id', ids)
+        avisar('Lançamento desfeito')
+        onSalvo()
+      })
       if (fonte === 'manual' && tipo !== 'transferencia') await sugerirRegra()
       else { limpar(); onSalvo() }
     } catch {
@@ -179,7 +194,7 @@ export default function FormLancamento({ base, iaAtiva, existente, onSalvo, onCa
     if (existente) return
     setTexto(''); setValor(''); setDescricao(''); setEstab(''); setData(hoje()); setParcelas('1')
     setCategoriaId(''); setFonte('manual'); setDuvidaIa(false); setReembolso(null); setArquivo(null); setSazonalId('')
-    setAviso('Lançamento salvo.')
+    setMaisOpcoes(false)
   }
 
   if (perguntaRegra) {
@@ -215,12 +230,8 @@ export default function FormLancamento({ base, iaAtiva, existente, onSalvo, onCa
       </div>
       <div className="duas">
         <label>Valor (R$)<input inputMode="decimal" value={valor} onChange={(e) => setValor(e.target.value)} placeholder="0,00" required /></label>
-        <label>Data<input type="date" value={data} onChange={(e) => setData(e.target.value)} required /></label>
+        <label>Descrição<input value={descricao} onChange={(e) => setDescricao(e.target.value)} placeholder="Ex.: Mercado" required /></label>
       </div>
-      <label>Descrição<input value={descricao} onChange={(e) => setDescricao(e.target.value)} placeholder="Ex.: Mercado da semana" required /></label>
-      {tipo !== 'transferencia' && (
-        <label>Estabelecimento ou favorecido<input value={estab} onChange={(e) => setEstab(e.target.value)} placeholder="Ex.: Assaí" /></label>
-      )}
 
       {tipo === 'transferencia' ? (
         <div className="duas">
@@ -229,19 +240,6 @@ export default function FormLancamento({ base, iaAtiva, existente, onSalvo, onCa
         </div>
       ) : (
         <>
-          <label>Como foi pago
-            <select value={origem} onChange={(e) => setOrigem(e.target.value)}>
-              {ORIGENS.filter((o) => tipo === 'despesa' || o.id !== 'cartao').map((o) => <option key={o.id} value={o.id}>{o.nome}</option>)}
-            </select>
-          </label>
-          {origem === 'cartao' && tipo === 'despesa' ? (
-            <div className="duas">
-              <label>Cartão<select value={cartaoId} onChange={(e) => setCartaoId(e.target.value)}><option value="">{base.cartoes.length ? 'Escolha' : 'Cadastre em Contas'}</option>{base.cartoes.map((c) => <option key={c.id} value={c.id}>{c.apelido} ({c.titular})</option>)}</select></label>
-              {!existente && <label>Parcelas<input inputMode="numeric" value={parcelas} onChange={(e) => setParcelas(e.target.value.replace(/\D/g, ''))} /></label>}
-            </div>
-          ) : (
-            <label>Conta<select value={contaId} onChange={(e) => setContaId(e.target.value)}><option value="">{base.contas.length ? 'Escolha (opcional)' : 'Cadastre em Contas (opcional)'}</option>{base.contas.map((c) => <option key={c.id} value={c.id}>{c.apelido} ({c.titular})</option>)}</select></label>
-          )}
           <label>Categoria
             <select value={categoriaId} onChange={(e) => { setCategoriaId(e.target.value); setFonte('manual'); setDuvidaIa(false) }}>
               <option value="">Escolha</option>
@@ -256,6 +254,34 @@ export default function FormLancamento({ base, iaAtiva, existente, onSalvo, onCa
           </label>
           {fonte === 'regra' && categoriaId && <p className="dica">Categoria pela regra salva.</p>}
           {fonte === 'ia' && categoriaId && <p className="dica">{duvidaIa ? 'A IA ficou em dúvida: confira esta.' : 'Sugerida pela IA. Fica "a confirmar".'}</p>}
+          <label>{tipo === 'receita' ? 'Como entrou' : 'Como foi pago'}
+            <select value={origem} onChange={(e) => setOrigem(e.target.value)}>
+              {ORIGENS.filter((o) => tipo === 'despesa' || o.id !== 'cartao').map((o) => <option key={o.id} value={o.id}>{o.nome}</option>)}
+            </select>
+          </label>
+          {origem === 'cartao' && tipo === 'despesa' && (
+            <div className="duas">
+              <label>Cartão<select value={cartaoId} onChange={(e) => setCartaoId(e.target.value)}><option value="">{base.cartoes.length ? 'Escolha' : 'Cadastre em Contas'}</option>{base.cartoes.map((c) => <option key={c.id} value={c.id}>{c.apelido} ({c.titular})</option>)}</select></label>
+              {!existente && <label>Parcelas<input inputMode="numeric" value={parcelas} onChange={(e) => setParcelas(e.target.value.replace(/\D/g, ''))} /></label>}
+            </div>
+          )}
+        </>
+      )}
+
+      <button type="button" className="mais-opcoes" onClick={() => setMaisOpcoes(!maisOpcoes)} aria-expanded={maisOpcoes}>
+        <span>{maisOpcoes ? 'Menos opções' : 'Mais opções'}</span>
+        <small className="mut">{maisOpcoes ? '' : resumoOpcoes}</small>
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ transform: maisOpcoes ? 'rotate(180deg)' : 'none' }}><path d="m6 9 6 6 6-6" /></svg>
+      </button>
+      {maisOpcoes && (
+        <div className="opcoes-extras form">
+          <label>Data<input type="date" value={data} onChange={(e) => setData(e.target.value)} required /></label>
+          {tipo !== 'transferencia' && (
+            <label>Estabelecimento ou favorecido<input value={estab} onChange={(e) => setEstab(e.target.value)} placeholder="Ex.: Assaí" /></label>
+          )}
+          {tipo !== 'transferencia' && !(origem === 'cartao' && tipo === 'despesa') && (
+            <label>Conta<select value={contaId} onChange={(e) => setContaId(e.target.value)}><option value="">{base.contas.length ? 'Escolha (opcional)' : 'Cadastre em Contas (opcional)'}</option>{base.contas.map((c) => <option key={c.id} value={c.id}>{c.apelido} ({c.titular})</option>)}</select></label>
+          )}
           {tipo === 'despesa' && base.sazonais.length > 0 && (
             <label>É um gasto sazonal?
               <select value={sazonalId} onChange={(e) => setSazonalId(e.target.value)}>
@@ -274,13 +300,13 @@ export default function FormLancamento({ base, iaAtiva, existente, onSalvo, onCa
               </select>
             </label>
           )}
-        </>
+          <label>Comprovante ou foto (opcional)
+            <input type="file" accept="image/*,application/pdf" capture="environment" onChange={(e) => setArquivo(e.target.files?.[0] ?? null)} />
+          </label>
+          {existente?.anexo_path && !arquivo && <p className="dica">Já tem anexo. Escolha outro arquivo só se quiser trocar.</p>}
+        </div>
       )}
-      <label>Comprovante ou foto (opcional)
-        <input type="file" accept="image/*,application/pdf" capture="environment" onChange={(e) => setArquivo(e.target.files?.[0] ?? null)} />
-      </label>
       {arquivo && arquivoInicial === arquivo && <p className="dica">Anexo: {arquivo.name}</p>}
-      {existente?.anexo_path && !arquivo && <p className="dica">Já tem anexo. Escolha outro arquivo só se quiser trocar.</p>}
 
       {duplicado && (
         <div className="alerta">

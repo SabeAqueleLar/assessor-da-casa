@@ -4,6 +4,7 @@ import { acharRegra, enviarAnexo, fmtData, hoje, iaInterpretar, linkAnexo, norma
 import CartaoChat from './CartaoChat'
 import type { Campo, LancChat, Rascunho } from './CartaoChat'
 import FormLancamento from './FormLancamento'
+import { Icone } from '../lib/icones'
 import { ReceberForm } from './Holerites'
 import type { ReceitaH, SugestaoHolerite } from './Holerites'
 import { supabase, brl } from '../lib/supabase'
@@ -768,17 +769,17 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome, meuId }: { ba
               {de === 'outro' && !anteriorMesmoAutor && <div className="autor-nome">{nome}</div>}
               <div className={`bolha ${de}${m.tom ? ' ' + m.tom : ''}${l ? ' com-lanc' : ''}${m.excluido_em ? ' apagada' : ''}`}
                 onClick={() => { if (de !== 'assessor' && !m.excluido_em) setSelecionada(selecionada === m.id ? null : m.id) }}>
-                {m.excluido_em ? <span>🚫 Mensagem apagada</span> : <>
-                  {m.anexo_path && (ehImagem(m.anexo_path) ? <AnexoImg caminho={m.anexo_path} /> : <span className="arq">📄 {m.anexo_nome ?? 'Arquivo'}</span>)}
-                  {m.texto && <span className="txt">{m.audio && <span aria-label="Áudio">🎤 </span>}{m.texto}</span>}
+                {m.excluido_em ? <span><Icone nome="proibido" tamanho={16} /> Mensagem apagada</span> : <>
+                  {m.anexo_path && (ehImagem(m.anexo_path) ? <AnexoImg caminho={m.anexo_path} /> : <span className="arq"><Icone nome="arquivo" tamanho={18} /> {m.anexo_nome ?? 'Arquivo'}</span>)}
+                  {m.texto && <span className="txt">{m.audio && <Icone nome="microfone" tamanho={15} rotulo="Áudio" /> }{m.texto}</span>}
                   {l && <CartaoChat base={base} l={l} onMudar={(c, v) => mudarCampo(m.id, c, v)} onDesfazer={() => desfazer(m.id)} />}
                   {m.botoes && <div className="bolha-botoes">{m.botoes.map((b) => <button key={b.acao} type="button" className="sec" onClick={(e) => { e.stopPropagation(); clicarBotao(m, b) }}>{b.rotulo}</button>)}</div>}
-                  <span className="hora">{m.para === 'conversa' && de !== 'assessor' ? '💬 ' : ''}{new Date(m.criado_em).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span>
+                  <span className="hora">{m.para === 'conversa' && de !== 'assessor' ? <Icone nome="balao" tamanho={12} rotulo="Conversa" /> : null} {new Date(m.criado_em).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span>
                 </>}
               </div>
               {selecionada === m.id && (
                 <div className={`msg-acoes ${de}`}>
-                  {m.para === 'conversa' && m.texto && <button type="button" className="link" onClick={() => lancarMensagem(m)}>💰 Lançar isto</button>}
+                  {m.para === 'conversa' && m.texto && <button type="button" className="link" onClick={() => lancarMensagem(m)}><Icone nome="moeda" tamanho={16} /> Lançar isto</button>}
                   {de === 'eu' && <button type="button" className="link" onClick={() => apagarMensagem(m.id)}>Apagar mensagem</button>}
                   <button type="button" className="link" onClick={() => setSelecionada(null)}>Cancelar</button>
                 </div>
@@ -793,18 +794,18 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome, meuId }: { ba
       <div className={`composer${modo === 'conversa' ? ' modo-conversa' : ''}`}>
         <div className="destino" role="radiogroup" aria-label="Falar com">
           <button type="button" role="radio" aria-checked={modo === 'assessor'} className={modo === 'assessor' ? 'on' : ''} onClick={() => setModo('assessor')}>
-            <span className="avatar assessor-av" aria-hidden>🤖</span>Assessor
+            <span className="avatar assessor-av" aria-hidden><Icone nome="assessor" tamanho={16} /></span>Assessor
           </button>
           <button type="button" role="radio" aria-checked={modo === 'conversa'} className={modo === 'conversa' ? 'on' : ''} onClick={() => { setModo('conversa'); setMenu(false) }}>
-            <span className="avatar" aria-hidden>{outros[0]?.nome?.[0]?.toUpperCase() ?? '💬'}</span>{nomeOutro}
+            <span className="avatar" aria-hidden>{outros[0]?.nome?.[0]?.toUpperCase() ?? <Icone nome="balao" tamanho={14} />}</span>{nomeOutro}
           </button>
         </div>
         {menu && (
           <div className="clipe-menu" role="menu">
-            <button role="menuitem" onClick={() => fotoRef.current?.click()}><span>📷</span>Print ou foto</button>
-            <button role="menuitem" onClick={() => pdfRef.current?.click()}><span>📄</span>PDF</button>
-            <button role="menuitem" onClick={() => holeriteRef.current?.click()}><span>🧾</span>Holerite</button>
-            <button role="menuitem" onClick={() => { setMenu(false); ultimaSugestao.current = null; setEtapa({ modo: 'form', sugestao: null, arquivo: null }) }}><span>✏️</span>Campo a campo</button>
+            <button role="menuitem" onClick={() => fotoRef.current?.click()}><span><Icone nome="camera" tamanho={22} /></span>Print ou foto</button>
+            <button role="menuitem" onClick={() => pdfRef.current?.click()}><span><Icone nome="arquivo" tamanho={22} /></span>PDF</button>
+            <button role="menuitem" onClick={() => holeriteRef.current?.click()}><span><Icone nome="recibo" tamanho={22} /></span>Holerite</button>
+            <button role="menuitem" onClick={() => { setMenu(false); ultimaSugestao.current = null; setEtapa({ modo: 'form', sugestao: null, arquivo: null }) }}><span><Icone nome="lapis" tamanho={22} /></span>Campo a campo</button>
           </div>
         )}
         <input ref={fotoRef} type="file" accept="image/*" hidden onChange={(e) => { escolher(e.target.files?.[0] ?? null); e.target.value = '' }} />
@@ -818,6 +819,7 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome, meuId }: { ba
             <button type="button" className="link" onClick={() => escolher(null)} aria-label="Tirar anexo">✕</button>
           </div>
         )}
+        {modo === 'conversa' && <p className="aviso-conversa sm">Falando com {nomeOutro}. Para lançar algo daqui, toque na mensagem e em "Lançar isto".</p>}
         {dica && <p className="dica sm" role="status">{dica}</p>}
 
         <div className="barra-msg">

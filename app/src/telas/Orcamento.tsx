@@ -3,6 +3,8 @@ import { supabase, brl } from '../lib/supabase'
 import type { Base } from '../lib/dados'
 import { hoje, numero, provisaoMensal } from '../lib/dados'
 import GruposCategorias from './GruposCategorias'
+import type { Aba } from './Shell'
+import { avisar } from '../lib/aviso'
 
 type Versao = 'principal' | 'alternativa' | 'personalizada'
 
@@ -54,7 +56,16 @@ function Comparativo({ atual, anterior, media, mesAtual, nomeMesAnt, nMeses }: {
   )
 }
 
-export default function Orcamento({ base, recarregarBase }: { base: Base; recarregarBase: () => void }) {
+export default function Orcamento({ base, recarregarBase, irPara }: { base: Base; recarregarBase: () => void; irPara?: (aba: Aba, sub?: string) => void }) {
+  const [verLegenda, setVerLegenda] = useState(false)
+  const [reembolsosPend, setReembolsosPend] = useState(0)
+  const [nFixas, setNFixas] = useState<number | null>(null)
+  const [passosPulados, setPassosPulados] = useState(() => { try { return localStorage.getItem('assessor-passos-pulados') === '1' } catch { return false } })
+  useEffect(() => {
+    supabase.from('lancamentos').select('id', { count: 'exact', head: true }).is('excluido_em', null).in('reembolso', ['solicitar', 'aguardando']).then(({ count }) => setReembolsosPend(count ?? 0))
+    supabase.from('contas_fixas').select('id', { count: 'exact', head: true }).is('excluido_em', null).then(({ count }) => setNFixas(count ?? 0))
+  }, [])
+  function pularPassos() { setPassosPulados(true); try { localStorage.setItem('assessor-passos-pulados', '1') } catch { /* sem armazenamento */ } }
   const [mes, setMes] = useState(() => new Date().toISOString().slice(0, 7))
   const [gastos, setGastos] = useState<Gasto[]>([])
   const [anteriores, setAnteriores] = useState<Gasto[]>([])
@@ -65,8 +76,6 @@ export default function Orcamento({ base, recarregarBase }: { base: Base; recarr
   const [aberto, setAberto] = useState<string | null>(null)
   const [editando, setEditando] = useState(false)
   const [limites, setLimites] = useState<Record<string, string>>({})
-  const [novaRenda, setNovaRenda] = useState({ descricao: 'Salário', pessoa: 'Lucas', valor: '', dia: '15' })
-  const [erro, setErro] = useState('')
   const [organizar, setOrganizar] = useState(false)
   const [ajustes, setAjustes] = useState<Record<string, number>>({})
   const [reajuste, setReajuste] = useState<null | { fontes: Record<string, boolean> }>(null)
@@ -197,8 +206,8 @@ export default function Orcamento({ base, recarregarBase }: { base: Base; recarr
     // Soma com um reajuste já existente no mês.
     const linhas = Object.entries(deltas).filter(([, d]) => d !== 0).map(([grupo_id, d]) => ({ competencia: mes, grupo_id, delta: r2((ajustes[grupo_id] ?? 0) + d), excluido_em: null }))
     const { error } = await supabase.from('orcamento_ajustes').upsert(linhas, { onConflict: 'competencia,grupo_id' })
-    if (error) { setErro('Não foi possível salvar o reajuste.'); return }
-    carregar()
+    if (error) { avisar('Não foi possível salvar o reajuste'); return }
+    carregar(); avisar('Reajuste aplicado', desfazerReajuste)
   }
   async function desfazerReajuste() {
     await supabase.from('orcamento_ajustes').update({ excluido_em: new Date().toISOString() }).eq('competencia', mes).is('excluido_em', null)
@@ -208,6 +217,17 @@ export default function Orcamento({ base, recarregarBase }: { base: Base; recarr
   const semGrupo = porCategoria['sem'] ?? 0
   const totalGasto = gastos.reduce((s, g) => s + Number(g.valor), 0)
   const totalProj = [...new Set([...gastos.map((g) => g.categoria_id ?? 'sem'), ...abertos.map((a) => a.categoria_id ?? 'sem')])].reduce((s, k) => s + projCat(k), 0)
+  const livre = Math.round(((mesAtual ? renda - totalProj : renda - totalGasto)) * 100) / 100
+  // Primeiros passos: somem quando tudo estiver feito (ou quando pularem).
+  const passos = [
+    { id: 'metas', titulo: 'Categorias e metas', texto: 'As metas de cada despesa do mês.', feito: base.categorias.some((c) => Number(c.limite ?? 0) > 0), acao: 'Definir metas', ir: () => { setEditando(true); document.querySelector('.grupos')?.scrollIntoView({ behavior: 'smooth' }) } },
+    { id: 'renda', titulo: 'Renda dos dois', texto: 'Salário do dia 15 e do último dia, de cada um. É a base de todas as metas.', feito: renda > 0, acao: 'Cadastrar a renda', ir: () => irPara?.('contas', 'renda') },
+    { id: 'bancos', titulo: 'Bancos e cartões', texto: 'Onde o dinheiro entra e sai, com o dia de fechamento de cada cartão.', feito: base.contas.length > 0, acao: 'Cadastrar bancos', ir: () => irPara?.('contas', 'bancos') },
+    { id: 'fixas', titulo: 'Contas fixas', texto: 'Luz, água, internet: o app lembra o vencimento e cobra o comprovante.', feito: (nFixas ?? 0) > 0, acao: 'Cadastrar contas fixas', ir: () => irPara?.('contas', 'pagar') },
+  ]
+  const passosFeitos = passos.filter((p) => p.feito).length
+  const proximoPasso = passos.find((p) => !p.feito)
+  const passosVisiveis = !passosPulados && nFixas !== null && passosFeitos < passos.length
 
   async function trocarVersao(v: Versao) {
     setVersao(v)
@@ -264,17 +284,6 @@ export default function Orcamento({ base, recarregarBase }: { base: Base; recarr
     setEditando(false); setLimites({}); recarregarBase()
   }
 
-  async function adicionarRenda(e: React.FormEvent) {
-    e.preventDefault(); setErro('')
-    const v = numero(novaRenda.valor)
-    if (!v) { setErro('Informe o valor.'); return }
-    const { error } = await supabase.from('receitas_previstas').insert({
-      descricao: novaRenda.descricao.trim() || 'Salário', pessoa: novaRenda.pessoa, tipo: 'regular', valor: v, dia: Number(novaRenda.dia),
-    })
-    if (error) { setErro('Não foi possível salvar.'); return }
-    setNovaRenda({ ...novaRenda, valor: '' }); carregar()
-  }
-
   function mudarMes(k: number) {
     const d = new Date(y, m - 1 + k, 1)
     setMes(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`)
@@ -282,113 +291,48 @@ export default function Orcamento({ base, recarregarBase }: { base: Base; recarr
 
   return (
     <section className="pilha">
-      {organizar && (
-        <GruposCategorias base={base} recarregarBase={recarregarBase} onFechar={() => setOrganizar(false)}
-          onAjustarPct={() => { setOrganizar(false); trocarVersao('personalizada'); abrirEdicaoPct(); document.getElementById('numeros-mes')?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }} />
+      <div className="mes-barra">
+        <button className="sec" onClick={() => mudarMes(-1)} aria-label="Mês anterior">‹</button>
+        <div className="centro"><strong>{MESES[m - 1]} de {y}</strong>{mesAtual && <small className="mut">dia {diasCorridos} de {diasMes}</small>}</div>
+        <button className="sec" onClick={() => mudarMes(1)} aria-label="Próximo mês">›</button>
+      </div>
+
+      {passosVisiveis && (
+        <div className="cartao passos">
+          <div className="cab"><span className="rotulo-verde">Primeiros passos · {passosFeitos} de {passos.length}</span><button className="link" onClick={pularPassos}>Pular</button></div>
+          <h2>{passosFeitos === passos.length - 1 ? 'Falta 1 passo' : `Faltam ${passos.length - passosFeitos} passos`} para o Painel fazer as contas por vocês</h2>
+          <div className="pm-barra" role="img" aria-label={`${passosFeitos} de ${passos.length} passos feitos`}><span style={{ width: `${(passosFeitos / passos.length) * 100}%` }} /></div>
+          <ul className="lista-passos">
+            {passos.map((p) => (
+              <li key={p.id} className={p.feito ? 'feito' : p.id === proximoPasso?.id ? 'atual' : ''}>
+                <span className="marca-passo" aria-hidden>{p.feito ? '✓' : ''}</span>
+                <span className="item-txt"><strong>{p.titulo}</strong><span className="mut sm">{p.texto}</span></span>
+              </li>
+            ))}
+          </ul>
+          {proximoPasso && <button className="pri" onClick={proximoPasso.ir}>{proximoPasso.acao}</button>}
+        </div>
       )}
 
-      <div className="cartao">
-        <div className="cab"><h2>Por grupo</h2>
-          {editando ? <button className="pri" onClick={salvarLimites}>Salvar metas</button> : <button className="sec" onClick={() => setEditando(true)}>Metas por categoria</button>}
-        </div>
-        {!organizar && <button className="link" onClick={() => setOrganizar(true)}>+ Grupos e despesas: criar, renomear, mover</button>}
-        <ul className="grupos">
-          {grupos.map((g) => (
-            <li key={g.id}>
-              <button className="grupo-cab" onClick={() => setAberto(aberto === g.id ? '' : g.id)} aria-expanded={aberto === g.id || (aberto === null && g.risco > 1)}>
-                <span className="g-nome">{g.nome} <span className="mut sm">{g.pct}%{g.pct !== Number(g.pct_principal) ? <span className="ideal"> · ideal {Number(g.pct_principal)}%</span> : null}</span></span>
-                <span className="g-val">{brl(g.gasto)} <span className="mut sm">de {brl(g.meta)}{g.ajuste ? ' (reajustada)' : ''}</span></span>
-              </button>
-              {g.somaCats > 0 && g.metaMetodo > 0 && Math.abs(g.somaCats - g.metaMetodo) >= 1 && (
-                <p className={`sm ${g.somaCats > g.metaMetodo ? 'erro' : 'mut'}`}>Suas metas: {brl(g.somaCats)} = {(g.somaCats / renda * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}% da renda · Deveria ser: {g.pct}% = {brl(g.metaMetodo)}{g.somaCats > g.metaMetodo ? ` (${brl(g.somaCats - g.metaMetodo)} acima)` : ` (sobram ${brl(g.metaMetodo - g.somaCats)})`}</p>
-              )}
-              <Comparativo {...comparativo(g.cats.map((c) => c.id), g.projecao)} mesAtual={mesAtual} nomeMesAnt={nomeMesAnt} nMeses={mesesComDados.length} />
-              <Barra gasto={g.gasto} meta={g.meta} projecao={g.projecao} ritmo={mesAtual ? ritmo : 1} />
-              {(aberto === g.id || editando || (aberto === null && g.risco > 1)) && (
-                <ul className="cats">
-                  {[...g.cats].sort((a, b) => risco(projCat(b.id), Number(b.limite ?? 0)) - risco(projCat(a.id), Number(a.limite ?? 0)) || projCat(b.id) - projCat(a.id)).map((c) => {
-                    const gc = porCategoria[c.id] ?? 0
-                    const lim = Number(c.limite ?? 0)
-                    const cmp = comparativo([c.id], projCat(c.id))
-                    if (!editando && !gc && !lim && !cmp.anterior && !cmp.media) return null
-                    return (
-                      <li key={c.id}>
-                        <div className="cat-cab">
-                          <span>{c.nome}</span>
-                          {editando
-                            ? <input className="lim" inputMode="decimal" aria-label={`Meta de ${c.nome}`} placeholder="sem meta" defaultValue={c.limite != null ? String(c.limite).replace('.', ',') : ''} onChange={(e) => setLimites({ ...limites, [c.id]: e.target.value })} />
-                            : <span>{brl(gc)}{lim ? <span className="mut sm"> de {brl(lim)}</span> : ''}</span>}
-                        </div>
-                        {!editando && <Barra gasto={gc} meta={lim} projecao={projCat(c.id)} ritmo={mesAtual ? ritmo : 1} />}
-                        {!editando && <Comparativo {...cmp} mesAtual={mesAtual} nomeMesAnt={nomeMesAnt} nMeses={mesesComDados.length} />}
-                      </li>
-                    )
-                  })}
-                </ul>
-              )}
-            </li>
-          ))}
-        </ul>
-        {semGrupo > 0 && <p className="mut sm">Sem categoria: {brl(semGrupo)}</p>}
-        {base.sazonais.length > 0 && (
-          <p className="mut sm">Reserva para gastos sazonais sugerida este mês: <strong>{brl(base.sazonais.filter((z) => z.data_estimada.slice(0, 7) >= mes).reduce((s, z) => s + provisaoMensal(Number(z.valor_previsto), z.data_estimada, `${mes}-01`).porMes, 0))}</strong> (detalhe em Mais › Gastos sazonais).</p>
-        )}
-        <p className="mut sm">As comparações usam a projeção do mês em curso contra o total do mês anterior e a média dos até 3 meses anteriores com lançamentos.</p>
-        <p className="mut sm">Na projeção, as contas fixas entram pelo valor (pagas pelo valor real, em aberto pelo previsto); só os demais gastos seguem o ritmo do mês.</p>
+      <div className="cartao hero" id="numeros-mes">
+        <span className="mut sm">{mesAtual ? 'Livre para gastar até o fim do mês' : passado ? 'Sobrou no mês' : 'Previsto para o mês'}</span>
+        {renda > 0
+          ? <strong className={`livre ${livre < 0 ? 'vermelho' : 'verde'}`}>{livre < 0 ? '−' : ''}{brl(Math.abs(livre))}</strong>
+          : <strong className="livre mut">—</strong>}
+        <p className="mut sm">
+          {renda === 0 ? 'Cadastre a renda para o Painel calcular quanto ainda dá para gastar.'
+            : mesAtual ? `Já contando as contas fixas que ainda vão vencer. No ritmo de hoje, o mês fecha usando ${Math.round((totalProj / renda) * 100)}% da renda.`
+            : `Gasto do mês: ${Math.round((totalGasto / renda) * 100)}% da renda.`}
+        </p>
+        <p className="detalhes sm">Renda {brl(renda)} · gasto até agora {brl(totalGasto)}{mesAtual ? ` · projeção ${brl(totalProj)}` : ''}</p>
       </div>
 
-      <div className="cartao hero" id="numeros-mes">
-        <div className="cab">
-          <button className="sec" onClick={() => mudarMes(-1)} aria-label="Mês anterior">‹</button>
-          <h2 className="centro">{MESES[m - 1]} de {y}</h2>
-          <button className="sec" onClick={() => mudarMes(1)} aria-label="Próximo mês">›</button>
-        </div>
-        <div className="resumo">
-          <div><span className="mut sm">Renda regular</span><strong>{brl(renda)}</strong></div>
-          <div><span className="mut sm">Gasto até agora</span><strong>{brl(totalGasto)}</strong></div>
-          <div><span className="mut sm">{mesAtual ? 'Projeção do mês' : 'Total do mês'}</span><strong className={cor(totalProj, renda)}>{brl(totalProj)}</strong></div>
-        </div>
-        {mesAtual && renda > 0 && (
-          <p className="mut sm">Se o ritmo continuar, o mês fecha usando {Math.round((totalProj / renda) * 100)}% da renda regular. Hoje é o dia {diasCorridos} de {diasMes}.</p>
-        )}
-        <div className="legenda sm">
-          <span><i className="l-real" /> gasto</span><span><i className="l-proj" /> projeção</span><span><i className="l-meta" /> meta</span>{mesAtual && <span><i className="l-ritmo" /> onde deveria estar hoje</span>}
-        </div>
-        <div className="segmento" role="radiogroup" aria-label="Divisão do orçamento">
-          <button role="radio" aria-checked={versao === 'principal'} className={versao === 'principal' ? 'on' : ''} onClick={() => trocarVersao('principal')}>Principal</button>
-          <button role="radio" aria-checked={versao === 'alternativa'} className={versao === 'alternativa' ? 'on' : ''} onClick={() => trocarVersao('alternativa')}>Alternativa</button>
-          <button role="radio" aria-checked={versao === 'personalizada'} className={versao === 'personalizada' ? 'on' : ''} onClick={() => trocarVersao('personalizada')}>A nossa</button>
-        </div>
-        {!editPct && <button className="link" onClick={abrirEdicaoPct}>Ajustar as porcentagens</button>}
-        {editPct && (
-          <div className="bloco form">
-            <p className="mut sm">Defina a divisão de vocês. O ideal do método fica ao lado como referência.</p>
-            {base.grupos.map((g) => (
-              <div key={g.id} className="pct-linha">
-                <span>{g.nome}<small className="ideal">ideal {Number(g.pct_principal)}%{Number(g.pct_alternativa) !== Number(g.pct_principal) ? ` · alt. ${Number(g.pct_alternativa)}%` : ''}</small></span>
-                <span className="pct-campo"><input inputMode="decimal" aria-label={`Porcentagem de ${g.nome}`} value={editPct[g.id] ?? ''} onChange={(e) => setEditPct({ ...editPct, [g.id]: e.target.value })} />%</span>
-              </div>
-            ))}
-            <p className={`sm ${fechado ? 'ok' : 'erro'}`} role="status">
-              Total: {fmtPct(somaPct)}%{fechado ? ' ✓' : somaPct < 100 ? ` · faltam ${fmtPct(100 - somaPct)}%` : ` · sobram ${fmtPct(somaPct - 100)}%`}
-            </p>
-            {!fechado && (
-              <div className="ajuste-pct">
-                <p className="sm">Para salvar, o total precisa fechar em 100%. Ajuste os campos ou use uma das opções:</p>
-                <button type="button" className="sec" onClick={ajustarProporcional}>Distribuir a diferença proporcionalmente</button>
-                <div className="linha">
-                  <select aria-label="Grupo que recebe a diferença" value={grupoDiferenca} onChange={(e) => setGrupoDiferenca(e.target.value)}>
-                    <option value="">Colocar a diferença em…</option>
-                    {base.grupos.map((g) => <option key={g.id} value={g.id}>{g.nome}</option>)}
-                  </select>
-                  <button type="button" className="sec" disabled={!grupoDiferenca} onClick={ajustarNoGrupo}>Aplicar</button>
-                </div>
-              </div>
-            )}
-            <div className="linha"><button className="pri" disabled={!fechado} onClick={salvarPct}>Salvar e usar</button><button className="sec" onClick={() => setEditPct(null)}>Cancelar</button></div>
-          </div>
-        )}
-      </div>
+      {reembolsosPend > 0 && (
+        <button className="atalho" onClick={() => irPara?.('mais', 'reembolsos')}>
+          <span><strong>{reembolsosPend} reembolso{reembolsosPend > 1 ? 's' : ''} pendente{reembolsosPend > 1 ? 's' : ''}</strong><small className="mut">O custo só sai da conta quando estiver reembolsado.</small></span>
+          <span aria-hidden>›</span>
+        </button>
+      )}
 
       {renda > 0 && (atencao.length > 0 || temAjuste) && (
         <div className="cartao atencao">
@@ -439,21 +383,108 @@ export default function Orcamento({ base, recarregarBase }: { base: Base; recarr
         </div>
       )}
 
-      {renda === 0 && (
-        <div className="cartao destaque">
-          <h2>Cadastre a renda regular</h2>
-          <p className="mut sm">As metas de cada grupo são a % do método sobre a renda mensal regular (salários do dia 15 e do último dia). Cadastre um salário por vez.</p>
-          <form className="form" onSubmit={adicionarRenda}>
-            <div className="duas">
-              <label>Pessoa<select value={novaRenda.pessoa} onChange={(e) => setNovaRenda({ ...novaRenda, pessoa: e.target.value })}><option>Lucas</option><option>Thayla</option></select></label>
-              <label>Dia<select value={novaRenda.dia} onChange={(e) => setNovaRenda({ ...novaRenda, dia: e.target.value })}><option value="15">Dia 15</option><option value="31">Último dia</option></select></label>
-            </div>
-            <label>Valor líquido (R$)<input inputMode="decimal" value={novaRenda.valor} onChange={(e) => setNovaRenda({ ...novaRenda, valor: e.target.value })} /></label>
-            {erro && <p className="erro">{erro}</p>}
-            <button className="pri">Adicionar</button>
-          </form>
-        </div>
+      {organizar && (
+        <GruposCategorias base={base} recarregarBase={recarregarBase} onFechar={() => setOrganizar(false)}
+          onAjustarPct={() => { setOrganizar(false); trocarVersao('personalizada'); abrirEdicaoPct(); document.getElementById('numeros-mes')?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }} />
       )}
+
+      <div className="cartao">
+        <div className="cab"><h2>Por grupo</h2>
+          {editando ? <button className="pri" onClick={salvarLimites}>Salvar metas</button> : <button className="sec" onClick={() => setEditando(true)}>Metas por categoria</button>}
+        </div>
+        <div className="linha">
+          <button className="link" onClick={() => setVerLegenda(!verLegenda)} aria-expanded={verLegenda}>{verLegenda ? 'Fechar legenda' : 'Como ler as barras'}</button>
+          {!organizar && <button className="link" onClick={() => setOrganizar(true)}>+ Grupos e despesas</button>}
+        </div>
+        {verLegenda && <>
+          <div className="legenda sm">
+          <span><i className="l-real" /> gasto</span><span><i className="l-proj" /> projeção</span><span><i className="l-meta" /> meta</span>{mesAtual && <span><i className="l-ritmo" /> onde deveria estar hoje</span>}
+        </div>
+          <p className="mut sm">A barra cheia é o que já foi gasto; a parte clara, a projeção até o fim do mês; o traço, a meta{mesAtual ? '; o tracejado, onde o gasto deveria estar hoje' : ''}.</p>
+        </>}
+        <ul className="grupos">
+          {grupos.map((g) => (
+            <li key={g.id}>
+              <button className="grupo-cab" onClick={() => setAberto(aberto === g.id ? '' : g.id)} aria-expanded={aberto === g.id || (aberto === null && g.risco > 1)}>
+                <span className="g-nome">{g.nome} <span className="mut sm">{g.pct}%{g.pct !== Number(g.pct_principal) ? <span className="ideal"> · ideal {Number(g.pct_principal)}%</span> : null}</span></span>
+                <span className="g-val">{brl(g.gasto)} <span className="mut sm">de {brl(g.meta)}{g.ajuste ? ' (reajustada)' : ''}</span></span>
+              </button>
+              {g.somaCats > 0 && g.metaMetodo > 0 && Math.abs(g.somaCats - g.metaMetodo) >= 1 && (
+                <p className={`sm ${g.somaCats > g.metaMetodo ? 'erro' : 'mut'}`}>Suas metas: {brl(g.somaCats)} = {(g.somaCats / renda * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}% da renda · Deveria ser: {g.pct}% = {brl(g.metaMetodo)}{g.somaCats > g.metaMetodo ? ` (${brl(g.somaCats - g.metaMetodo)} acima)` : ` (sobram ${brl(g.metaMetodo - g.somaCats)})`}</p>
+              )}
+              <Comparativo {...comparativo(g.cats.map((c) => c.id), g.projecao)} mesAtual={mesAtual} nomeMesAnt={nomeMesAnt} nMeses={mesesComDados.length} />
+              <Barra gasto={g.gasto} meta={g.meta} projecao={g.projecao} ritmo={mesAtual ? ritmo : 1} />
+              {(aberto === g.id || editando || (aberto === null && g.risco > 1)) && (
+                <ul className="cats">
+                  {[...g.cats].sort((a, b) => risco(projCat(b.id), Number(b.limite ?? 0)) - risco(projCat(a.id), Number(a.limite ?? 0)) || projCat(b.id) - projCat(a.id)).map((c) => {
+                    const gc = porCategoria[c.id] ?? 0
+                    const lim = Number(c.limite ?? 0)
+                    const cmp = comparativo([c.id], projCat(c.id))
+                    if (!editando && !gc && !lim && !cmp.anterior && !cmp.media) return null
+                    return (
+                      <li key={c.id}>
+                        <div className="cat-cab">
+                          <span>{c.nome}</span>
+                          {editando
+                            ? <input className="lim" inputMode="decimal" aria-label={`Meta de ${c.nome}`} placeholder="sem meta" defaultValue={c.limite != null ? String(c.limite).replace('.', ',') : ''} onChange={(e) => setLimites({ ...limites, [c.id]: e.target.value })} />
+                            : <span>{brl(gc)}{lim ? <span className="mut sm"> de {brl(lim)}</span> : ''}</span>}
+                        </div>
+                        {!editando && <Barra gasto={gc} meta={lim} projecao={projCat(c.id)} ritmo={mesAtual ? ritmo : 1} />}
+                        {!editando && <Comparativo {...cmp} mesAtual={mesAtual} nomeMesAnt={nomeMesAnt} nMeses={mesesComDados.length} />}
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
+            </li>
+          ))}
+        </ul>
+        {semGrupo > 0 && <p className="mut sm">Sem categoria: {brl(semGrupo)}</p>}
+        {base.sazonais.length > 0 && (
+          <p className="mut sm">Reserva para gastos sazonais sugerida este mês: <strong>{brl(base.sazonais.filter((z) => z.data_estimada.slice(0, 7) >= mes).reduce((s, z) => s + provisaoMensal(Number(z.valor_previsto), z.data_estimada, `${mes}-01`).porMes, 0))}</strong> (detalhe em Mais › Gastos sazonais).</p>
+        )}
+        <p className="mut sm">As comparações usam a projeção do mês em curso contra o total do mês anterior e a média dos até 3 meses anteriores com lançamentos.</p>
+        <p className="mut sm">Na projeção, as contas fixas entram pelo valor (pagas pelo valor real, em aberto pelo previsto); só os demais gastos seguem o ritmo do mês.</p>
+      </div>
+
+      <div className="cartao">
+        <h2>Divisão da renda</h2>
+        <p className="mut sm">Qual % da renda vai para cada grupo.</p>
+        <div className="segmento" role="radiogroup" aria-label="Divisão do orçamento">
+          <button role="radio" aria-checked={versao === 'principal'} className={versao === 'principal' ? 'on' : ''} onClick={() => trocarVersao('principal')}>Principal</button>
+          <button role="radio" aria-checked={versao === 'alternativa'} className={versao === 'alternativa' ? 'on' : ''} onClick={() => trocarVersao('alternativa')}>Alternativa</button>
+          <button role="radio" aria-checked={versao === 'personalizada'} className={versao === 'personalizada' ? 'on' : ''} onClick={() => trocarVersao('personalizada')}>A nossa</button>
+        </div>
+        {!editPct && <button className="link" onClick={abrirEdicaoPct}>Ajustar as porcentagens</button>}
+        {editPct && (
+          <div className="bloco form">
+            <p className="mut sm">Defina a divisão de vocês. O ideal do método fica ao lado como referência.</p>
+            {base.grupos.map((g) => (
+              <div key={g.id} className="pct-linha">
+                <span>{g.nome}<small className="ideal">ideal {Number(g.pct_principal)}%{Number(g.pct_alternativa) !== Number(g.pct_principal) ? ` · alt. ${Number(g.pct_alternativa)}%` : ''}</small></span>
+                <span className="pct-campo"><input inputMode="decimal" aria-label={`Porcentagem de ${g.nome}`} value={editPct[g.id] ?? ''} onChange={(e) => setEditPct({ ...editPct, [g.id]: e.target.value })} />%</span>
+              </div>
+            ))}
+            <p className={`sm ${fechado ? 'ok' : 'erro'}`} role="status">
+              Total: {fmtPct(somaPct)}%{fechado ? ' ✓' : somaPct < 100 ? ` · faltam ${fmtPct(100 - somaPct)}%` : ` · sobram ${fmtPct(somaPct - 100)}%`}
+            </p>
+            {!fechado && (
+              <div className="ajuste-pct">
+                <p className="sm">Para salvar, o total precisa fechar em 100%. Ajuste os campos ou use uma das opções:</p>
+                <button type="button" className="sec" onClick={ajustarProporcional}>Distribuir a diferença proporcionalmente</button>
+                <div className="linha">
+                  <select aria-label="Grupo que recebe a diferença" value={grupoDiferenca} onChange={(e) => setGrupoDiferenca(e.target.value)}>
+                    <option value="">Colocar a diferença em…</option>
+                    {base.grupos.map((g) => <option key={g.id} value={g.id}>{g.nome}</option>)}
+                  </select>
+                  <button type="button" className="sec" disabled={!grupoDiferenca} onClick={ajustarNoGrupo}>Aplicar</button>
+                </div>
+              </div>
+            )}
+            <div className="linha"><button className="pri" disabled={!fechado} onClick={salvarPct}>Salvar e usar</button><button className="sec" onClick={() => setEditPct(null)}>Cancelar</button></div>
+          </div>
+        )}
+      </div>
     </section>
   )
 }

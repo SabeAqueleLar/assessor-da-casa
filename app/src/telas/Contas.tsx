@@ -3,7 +3,6 @@ import { supabase, brl } from '../lib/supabase'
 import type { Base, Conta } from '../lib/dados'
 import { fmtData, hoje, numero } from '../lib/dados'
 import Cartoes from './Cartoes'
-import Vencimentos from './Vencimentos'
 import PagamentosMes from './PagamentosMes'
 import { HistoricoHolerites, ReceberForm } from './Holerites'
 
@@ -21,7 +20,12 @@ const vazioReceita = {
 const DIAS_PADRAO: Record<number, string[]> = { 1: ['31'], 2: ['15', '31'], 3: ['10', '20', '31'], 4: ['7', '15', '22', '31'] }
 const nomeDia = (d: string | number) => (String(d) === '31' ? 'último dia' : `dia ${d}`)
 
-export default function Contas({ base, recarregarBase }: { base: Base; recarregarBase: () => void }) {
+export type SubContas = 'pagar' | 'cartoes' | 'bancos' | 'renda'
+const SUBS: { id: SubContas; nome: string }[] = [{ id: 'pagar', nome: 'A pagar' }, { id: 'cartoes', nome: 'Cartões' }, { id: 'bancos', nome: 'Bancos' }, { id: 'renda', nome: 'Renda' }]
+
+export default function Contas({ base, recarregarBase, inicial }: { base: Base; recarregarBase: () => void; inicial?: SubContas }) {
+  const [sub, setSub] = useState<SubContas>(inicial ?? 'pagar')
+  useEffect(() => { if (inicial) setSub(inicial) }, [inicial])
   const [movs, setMovs] = useState<Mov[]>([])
   const [receitas, setReceitas] = useState<Receita[]>([])
   const [formConta, setFormConta] = useState<typeof vazioConta | null>(null)
@@ -134,10 +138,12 @@ export default function Contas({ base, recarregarBase }: { base: Base; recarrega
 
   return (
     <section className="pilha">
-      <PagamentosMes base={base} />
-      <Vencimentos base={base} />
+      <div className="subabas" role="tablist" aria-label="Seções de Contas">
+        {SUBS.map((x) => <button key={x.id} role="tab" aria-selected={sub === x.id} className={sub === x.id ? 'on' : ''} onClick={() => setSub(x.id)}>{x.nome}</button>)}
+      </div>
+      {sub === 'pagar' && <PagamentosMes base={base} onVerCartoes={() => setSub('cartoes')} />}
 
-      <div className="cartao">
+      {sub === 'bancos' && <div className="cartao">
         <div className="cab"><h2>Contas bancárias</h2>
           {!formConta && <button className="sec" onClick={() => setFormConta({ ...vazioConta })}>+ Conta</button>}
         </div>
@@ -188,11 +194,11 @@ export default function Contas({ base, recarregarBase }: { base: Base; recarrega
           ))}
           {!base.contas.length && !formConta && <li className="mut">Nenhuma conta cadastrada. Inclua a carteira para gastos em dinheiro.</li>}
         </ul>
-      </div>
+      </div>}
 
-      <Cartoes base={base} recarregarBase={recarregarBase} />
+      {sub === 'cartoes' && <Cartoes base={base} recarregarBase={recarregarBase} />}
 
-      <div className="cartao">
+      {sub === 'renda' && <div className="cartao">
         <div className="cab"><h2>Receitas previstas</h2>
           {!formReceita && <button className="sec" onClick={() => setFormReceita({ ...vazioReceita })}>+ Receita</button>}
         </div>
@@ -278,7 +284,7 @@ export default function Contas({ base, recarregarBase }: { base: Base; recarrega
           })}
           {!receitas.length && !formReceita && <li className="mut">Nenhuma receita cadastrada.</li>}
         </ul>
-      </div>
+      </div>}
 
     </section>
   )

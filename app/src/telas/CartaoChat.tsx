@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Icone } from '../lib/icones'
 import { brl } from '../lib/supabase'
 import type { Base } from '../lib/dados'
 import { fmtData, numero, ORIGENS } from '../lib/dados'
@@ -93,7 +94,7 @@ export default function CartaoChat({ base, l, onMudar, onDesfazer }: {
         )}
       </div>
       <div className="lanc-rodape sm">
-        {l.estado === 'salvo' && (l.venc ? <span className="aviso-txt">⏳ Em aberto · aparece nos pagamentos até ser paga</span> : <span className="ok">✓ Lançado</span>)}
+        {l.estado === 'salvo' && (l.venc ? <span className="aviso-txt"><Icone nome="relogio" tamanho={14} /> Em aberto · aparece nos pagamentos até ser paga</span> : <span className="ok">✓ Lançado</span>)}
         {l.estado === 'salvando' && <span className="mut">Salvando…</span>}
         {l.estado === 'pendente' && <span className="mut">Falta uma informação para lançar</span>}
         {l.estado === 'desfeito' && <span className="mut">Apagado</span>}

@@ -10,8 +10,21 @@ import { ativarBio, bioAtivaAqui, bioDisponivel, desativarBio } from '../lib/bio
 
 type ItemLixeira = { tabela: 'lancamentos' | 'regras' | 'contas_bancarias' | 'receitas_previstas' | 'sazonais' | 'cartoes' | 'contas_fixas' | 'grupos' | 'categorias'; id: string; tipo: string; titulo: string; sub: string; excluido_em: string }
 
-export default function Mais({ base, recarregarBase, iaAtiva }: { base: Base; recarregarBase: () => void; iaAtiva: boolean }) {
-  const [secao, setSecao] = useState<'menu' | 'lixeira' | 'regras' | 'reembolsos' | 'sazonais' | 'arquivo'>('menu')
+type Secao = 'menu' | 'lixeira' | 'regras' | 'reembolsos' | 'sazonais' | 'arquivo'
+export default function Mais({ base, recarregarBase, iaAtiva, inicial }: { base: Base; recarregarBase: () => void; iaAtiva: boolean; inicial?: string }) {
+  const [secao, setSecao] = useState<Secao>((inicial as Secao) ?? 'menu')
+  useEffect(() => { if (inicial) setSecao(inicial as Secao) }, [inicial])
+  // Contadores do menu: o que está pendente aparece sem precisar abrir.
+  const [cont, setCont] = useState<{ reembolsos: number; lixeira: number; arquivo: number } | null>(null)
+  useEffect(() => {
+    if (secao !== 'menu') return
+    const limite = new Date(Date.now() - 30 * 864e5).toISOString()
+    Promise.all([
+      supabase.from('lancamentos').select('id', { count: 'exact', head: true }).is('excluido_em', null).in('reembolso', ['solicitar', 'aguardando']),
+      supabase.from('lancamentos').select('id', { count: 'exact', head: true }).not('excluido_em', 'is', null).gte('excluido_em', limite),
+      supabase.from('vencimentos').select('id', { count: 'exact', head: true }).is('excluido_em', null).or('boleto_path.not.is.null,comprovante_path.not.is.null'),
+    ]).then(([r, l, a]) => setCont({ reembolsos: r.count ?? 0, lixeira: l.count ?? 0, arquivo: a.count ?? 0 })).catch(() => {})
+  }, [secao])
   const [lixeira, setLixeira] = useState<ItemLixeira[]>([])
   const [confirmaApagar, setConfirmaApagar] = useState<string | null>(null)
   const [push, setPush] = useState<string>('…')
@@ -154,11 +167,11 @@ export default function Mais({ base, recarregarBase, iaAtiva }: { base: Base; re
   return (
     <section className="pilha">
       <div className="cartao menu">
-        <button onClick={() => setSecao('arquivo')}>Arquivo de boletos e comprovantes</button>
-        <button onClick={() => setSecao('reembolsos')}>Reembolsos</button>
-        <button onClick={() => setSecao('sazonais')}>Gastos sazonais <span className="mut">{base.sazonais.length}</span></button>
-        <button onClick={() => setSecao('regras')}>Regras de categorização <span className="mut">{base.regras.length}</span></button>
-        <button onClick={() => setSecao('lixeira')}>Lixeira</button>
+        <button onClick={() => setSecao('reembolsos')}><span className="menu-txt">Reembolsos{cont?.reembolsos ? <small className="pendente">{cont.reembolsos} pendente{cont.reembolsos > 1 ? 's' : ''}</small> : <small className="mut">nada pendente</small>}</span></button>
+        <button onClick={() => setSecao('arquivo')}><span className="menu-txt">Arquivo de boletos e comprovantes{cont ? <small className="mut">{cont.arquivo} arquivo{cont.arquivo === 1 ? '' : 's'}</small> : null}</span></button>
+        <button onClick={() => setSecao('sazonais')}><span className="menu-txt">Gastos sazonais<small className="mut">{base.sazonais.length} cadastrado{base.sazonais.length === 1 ? '' : 's'}</small></span></button>
+        <button onClick={() => setSecao('regras')}><span className="menu-txt">Regras de categorização<small className="mut">{base.regras.length} regra{base.regras.length === 1 ? '' : 's'}</small></span></button>
+        <button onClick={() => setSecao('lixeira')}><span className="menu-txt">Lixeira{cont ? <small className="mut">{cont.lixeira} ite{cont.lixeira === 1 ? 'm' : 'ns'} nos últimos 30 dias</small> : null}</span></button>
       </div>
       <div className="cartao">
         <h2>Notificações</h2>

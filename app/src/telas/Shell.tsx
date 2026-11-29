@@ -9,15 +9,17 @@ import Lancamentos from './Lancamentos'
 import Mais from './Mais'
 import Orcamento from './Orcamento'
 import Contas from './Contas'
+import type { SubContas } from './Contas'
+import Toast from './Toast'
 
-type Aba = 'inicio' | 'lancar' | 'contas' | 'orcamento' | 'mais'
+export type Aba = 'inicio' | 'lancar' | 'contas' | 'orcamento' | 'mais'
 
 // 1ª tela: Assessor (print, comprovante, mensagem ou áudio). 2ª: Painel (orçamento em barras).
 const I = (d: string) => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>
 const ABAS: { id: Aba; nome: string; icone: React.ReactNode }[] = [
   { id: 'lancar', nome: 'Assessor', icone: I('M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9L12 3zM19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15z') },
   { id: 'orcamento', nome: 'Painel', icone: I('M4 20V10M10 20V4M16 20v-7M22 20H2') },
-  { id: 'inicio', nome: 'Lançamentos', icone: I('M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01') },
+  { id: 'inicio', nome: 'Extrato', icone: I('M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01') },
   { id: 'contas', nome: 'Contas', icone: I('M3 7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7zM3 10h18M7 15h4') },
   { id: 'mais', nome: 'Mais', icone: I('M5 12h.01M12 12h.01M19 12h.01') },
 ]
@@ -31,6 +33,14 @@ export default function Shell({ sessao, onBloquear }: { sessao: Session; onBloqu
   const [base, setBase] = useState<Base | null>(null)
   const [iaAtiva, setIaAtiva] = useState(false)
   const [erro, setErro] = useState('')
+  const [subContas, setSubContas] = useState<{ sub: SubContas } | undefined>(undefined)
+  const [secaoMais, setSecaoMais] = useState<{ secao: string } | undefined>(undefined)
+  // Navegação vinda de outras telas (Primeiros passos, atalhos do Painel).
+  const irPara = useCallback((a: Aba, sub?: string) => {
+    if (a === 'contas' && sub) setSubContas({ sub: sub as SubContas })
+    if (a === 'mais' && sub) setSecaoMais({ secao: sub })
+    setAba(a)
+  }, [])
 
   const recarregarBase = useCallback(() => {
     carregarBase().then(setBase).catch(() => setErro('Não foi possível carregar os dados. Verifique a conexão.'))
@@ -71,17 +81,18 @@ export default function Shell({ sessao, onBloquear }: { sessao: Session; onBloqu
           <>
             {aba === 'inicio' && <Lancamentos base={base} iaAtiva={iaAtiva} recarregarBase={recarregarBase} />}
             {aba === 'lancar' && <Captura base={base} iaAtiva={iaAtiva} onSalvo={recarregarBase} meuNome={nome} meuId={sessao.user.id} />}
-            {aba === 'contas' && <Contas base={base} recarregarBase={recarregarBase} />}
-            {aba === 'orcamento' && <Orcamento base={base} recarregarBase={recarregarBase} />}
-            {aba === 'mais' && <Mais base={base} recarregarBase={recarregarBase} iaAtiva={iaAtiva} />}
+            {aba === 'contas' && <Contas base={base} recarregarBase={recarregarBase} inicial={subContas?.sub} />}
+            {aba === 'orcamento' && <Orcamento base={base} recarregarBase={recarregarBase} irPara={irPara} />}
+            {aba === 'mais' && <Mais base={base} recarregarBase={recarregarBase} iaAtiva={iaAtiva} inicial={secaoMais?.secao} />}
           </>
         )}
       </main>
       <nav className="abas" aria-label="Seções">
         {ABAS.map((a) => (
-          <button key={a.id} className={a.id === aba ? 'ativa' : ''} onClick={() => setAba(a.id)} aria-current={a.id === aba ? 'page' : undefined}>{a.icone}<span>{a.nome}</span></button>
+          <button key={a.id} className={a.id === aba ? 'ativa' : ''} onClick={() => { setSubContas(undefined); setSecaoMais(undefined); setAba(a.id) }} aria-current={a.id === aba ? 'page' : undefined}>{a.icone}<span>{a.nome}</span></button>
         ))}
       </nav>
+      <Toast />
     </div>
   )
 }
