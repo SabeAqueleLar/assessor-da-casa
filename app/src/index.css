@@ -486,3 +486,4 @@ input[type=checkbox] { accent-color: var(--green); width: 20px; height: 20px; mi
 .venc-linha .forma-info { flex-wrap: wrap; }
 .venc-linha .forma-info .chave { flex-basis: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; word-break: normal; }
 .chave-linha { margin: 0; color: var(--ink); overflow-wrap: anywhere; }
+.aviso-pdf { margin: 0; padding: 10px 12px; border-radius: 12px; background: var(--amber-soft); color: #F5B547; }

@@ -151,6 +151,12 @@ export function HistoricoHolerites({ receitaId }: { receitaId: string }) {
 }
 
 export type HoleriteRecebido = { id: string; pessoa: string | null; receita_prevista_id: string | null; competencia: string | null; valor_liquido: number | null; data_pagamento: string | null; arquivo_path: string | null; assunto: string | null; status: string }
+// O assunto costuma trazer o mês ("HOLERITE ADTO 07/2026") e se é adiantamento: completa o que o PDF não deu.
+export function pistasDoAssunto(assunto: string | null) {
+  const a = assunto ?? ''
+  const m = a.match(/\b(0?[1-9]|1[0-2])\s*\/\s*(20\d{2})\b/)
+  return { competencia: m ? `${m[2]}-${m[1].padStart(2, '0')}` : null, adiantamento: /\badto\b|adiantamento|quinzena/i.test(a) }
+}
 export const marcarHolerite = async (id: string, status: 'confirmado' | 'descartado') => { await supabase.from('holerites_recebidos').update({ status }).eq('id', id) }
 
 // Holerites encaminhados para o e-mail de contas que ainda não foram conferidos.
@@ -171,19 +177,25 @@ export function HoleritesRecebidos({ receitas, base, onMudou }: { receitas: Rece
       <p className="mut sm">Confira e confirme para registrar a receita. O primeiro holerite de cada salário define o salário-base.</p>
       <ul className="itens">
         {lista.map((h) => {
-          const rid = escolha[h.id] ?? h.receita_prevista_id ?? ''
+          const pistas = pistasDoAssunto(h.assunto)
+          const comp = h.competencia ?? pistas.competencia
+          const diaEsperado = pistas.adiantamento ? 15 : 31
+          const sugerida = h.receita_prevista_id
+            ?? regulares.filter((x) => !h.pessoa || x.pessoa === h.pessoa).sort((x, y) => Math.abs((x.dia ?? 31) - diaEsperado) - Math.abs((y.dia ?? 31) - diaEsperado))[0]?.id
+          const rid = escolha[h.id] ?? sugerida ?? ''
           const r = regulares.find((x) => x.id === rid)
           return (
             <li key={h.id} className="coluna">
               <div className="linha-item">
                 <div className="item-txt">
-                  <strong>Holerite{h.competencia ? ` ${fmtComp(h.competencia)}` : ''}{h.pessoa ? ` · ${h.pessoa}` : ''}</strong>
+                  <strong>Holerite{comp ? ` ${fmtComp(comp)}` : ''}{pistas.adiantamento ? ' · adiantamento' : ''}{h.pessoa ? ` · ${h.pessoa}` : ''}</strong>
                   <span className="mut sm">{h.assunto ?? 'Recebido por e-mail'}</span>
                 </div>
                 <span className="valor pos">{h.valor_liquido != null ? brl(h.valor_liquido) : '—'}</span>
               </div>
               {aberto === h.id ? (
                 <>
+                  {!h.arquivo_path && <p className="aviso-pdf sm">Este e-mail veio sem o PDF (só o aviso do portal). Baixe o holerite no portal da empresa e anexe abaixo para guardar junto.</p>}
                   <label className="form"><span className="mut sm">De qual salário é?</span>
                     <select value={rid} onChange={(e) => setEscolha({ ...escolha, [h.id]: e.target.value })}>
                       <option value="">Escolha</option>
@@ -191,10 +203,11 @@ export function HoleritesRecebidos({ receitas, base, onMudou }: { receitas: Rece
                     </select>
                   </label>
                   {r ? <ReceberForm key={r.id} r={r} base={base} arquivoPath={h.arquivo_path}
-                    sugestao={{ valor_liquido: h.valor_liquido, competencia: h.competencia, data_pagamento: h.data_pagamento }}
+                    sugestao={{ valor_liquido: h.valor_liquido, competencia: comp, data_pagamento: h.data_pagamento ?? (comp && pistas.adiantamento ? `${comp}-15` : null) }}
                     onConfirmado={() => marcarHolerite(h.id, 'confirmado')}
                     onFim={() => { setAberto(null); carregar(); onMudou() }} onCancelar={() => setAberto(null)} />
-                    : <p className="mut sm">{regulares.length ? 'Escolha o salário acima.' : 'Cadastre o salário em Renda antes de conferir.'}</p>}
+                    : <NovoSalario pessoa={h.pessoa} dia={diaEsperado} valor={h.valor_liquido} membros={base.membros.map((m) => m.nome)}
+                        onCriado={(id) => { setEscolha({ ...escolha, [h.id]: id }); onMudou() }} />}
                 </>
               ) : (
                 <div className="linha acoes-item">
@@ -207,6 +220,39 @@ export function HoleritesRecebidos({ receitas, base, onMudou }: { receitas: Rece
           )
         })}
       </ul>
+    </div>
+  )
+}
+
+// Sem salário cadastrado: cria a receita recorrente a partir do próprio holerite e segue para a conferência.
+function NovoSalario({ pessoa, dia, valor, membros, onCriado }: { pessoa: string | null; dia: number; valor: number | null; membros: string[]; onCriado: (id: string) => void }) {
+  const [f, setF] = useState({ pessoa: pessoa ?? membros[0] ?? '', dia: String(dia), valor: valor != null ? String(valor).replace('.', ',') : '' })
+  const [erro, setErro] = useState('')
+  const [ocupado, setOcupado] = useState(false)
+  async function criar() {
+    setErro('')
+    const v = numero(f.valor)
+    if (!v) { setErro('Informe o valor líquido deste pagamento (está no holerite).'); return }
+    setOcupado(true)
+    const d = Number(f.dia)
+    const { data, error } = await supabase.from('receitas_previstas').insert({
+      descricao: `Salário (${d === 31 ? 'último dia' : `dia ${d}`})`, pessoa: f.pessoa, tipo: 'regular', valor: v, dia: d, ativo: true,
+    }).select('id').single()
+    setOcupado(false)
+    if (error || !data) { setErro('Não foi possível criar o salário.'); return }
+    onCriado(data.id)
+  }
+  return (
+    <div className="form bloco">
+      <p className="sm">Ainda não há salário cadastrado{pessoa ? ` para ${pessoa}` : ''}. Crie a partir deste holerite:</p>
+      <div className="duas">
+        <label>Pessoa<select value={f.pessoa} onChange={(e) => setF({ ...f, pessoa: e.target.value })}>{membros.map((m) => <option key={m}>{m}</option>)}</select></label>
+        <label>Pagamento<select value={f.dia} onChange={(e) => setF({ ...f, dia: e.target.value })}><option value="15">Dia 15 (adiantamento)</option><option value="31">Último dia</option></select></label>
+      </div>
+      <label>Valor líquido (R$)<input inputMode="decimal" value={f.valor} onChange={(e) => setF({ ...f, valor: e.target.value })} placeholder="o líquido do holerite" /></label>
+      <p className="mut sm">O outro pagamento do mês (dia 15 ou último dia) você cria quando chegar o holerite dele, do mesmo jeito.</p>
+      {erro && <p className="erro sm">{erro}</p>}
+      <button className="pri" disabled={ocupado} onClick={criar}>{ocupado ? 'Criando…' : 'Criar salário e conferir'}</button>
     </div>
   )
 }

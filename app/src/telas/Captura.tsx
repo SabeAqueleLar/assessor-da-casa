@@ -5,7 +5,7 @@ import CartaoChat from './CartaoChat'
 import type { Campo, LancChat, Rascunho } from './CartaoChat'
 import FormLancamento from './FormLancamento'
 import { Icone } from '../lib/icones'
-import { ReceberForm, marcarHolerite } from './Holerites'
+import { ReceberForm, marcarHolerite, pistasDoAssunto } from './Holerites'
 import type { ReceitaH, SugestaoHolerite } from './Holerites'
 import { supabase, brl } from '../lib/supabase'
 
@@ -548,7 +548,8 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome, meuId }: { ba
     if (b.acao.startsWith('holerite:')) {
       const { data: h } = await supabase.from('holerites_recebidos').select('*').eq('id', b.acao.slice(9)).maybeSingle()
       if (!h || h.status !== 'pendente') { tirarBotoes(m.id); add({ de: 'assessor', texto: h ? 'Este holerite já foi conferido.' : 'Não encontrei este holerite.' }); return }
-      await abrirHolerite(null, { valor_liquido: h.valor_liquido, competencia: h.competencia, data_pagamento: h.data_pagamento }, h.pessoa,
+      const pistas = pistasDoAssunto(h.assunto)
+      await abrirHolerite(null, { valor_liquido: h.valor_liquido, competencia: h.competencia ?? pistas.competencia, data_pagamento: h.data_pagamento ?? (pistas.adiantamento ? `${(h.competencia ?? pistas.competencia ?? '2026-01')}-15` : null) }, h.pessoa,
         'Holerite recebido por e-mail. Confira o valor e o mês e confirme.', { arquivoPath: h.arquivo_path, recebidoId: h.id, msgId: m.id, receitaId: h.receita_prevista_id })
       return
     }
