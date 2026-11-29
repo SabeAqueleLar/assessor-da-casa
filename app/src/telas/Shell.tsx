@@ -36,6 +36,8 @@ export default function Shell({ sessao, onBloquear }: { sessao: Session; onBloqu
     carregarBase().then(setBase).catch(() => setErro('Não foi possível carregar os dados. Verifique a conexão.'))
   }, [])
 
+  // Cada aba abre no topo (o chat rola sozinho até a última mensagem).
+  useEffect(() => { if (aba !== 'lancar') { window.scrollTo(0, 0); document.querySelector('.conteudo')?.scrollTo?.(0, 0) } }, [aba])
   useEffect(() => { recarregarBase(); iaDisponivel().then(setIaAtiva).catch(() => setIaAtiva(false)) }, [recarregarBase])
   useEffect(() => {
     marcarRelatorioVisto().catch(() => {})
