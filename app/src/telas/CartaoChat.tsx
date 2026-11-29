@@ -17,8 +17,9 @@ export type Rascunho = {
   fonte: 'ia' | 'regra' | 'manual'
   duvida: boolean
   anexo_path: string | null
+  pago?: boolean | null
 }
-export type LancChat = { r: Rascunho; ids: string[]; estado: 'pendente' | 'salvando' | 'salvo' | 'desfeito'; falta?: string | null; autor?: string; aberta?: boolean }
+export type LancChat = { r: Rascunho; ids: string[]; estado: 'pendente' | 'salvando' | 'salvo' | 'desfeito'; falta?: string | null; autor?: string; aberta?: boolean; venc?: string }
 export type Campo = keyof Rascunho
 
 // Chip com lista suspensa nativa (no Android abre a lista do sistema).
@@ -79,7 +80,7 @@ export default function CartaoChat({ base, l, onMudar, onDesfazer }: {
           desativado={des} onMudar={(v) => onMudar('categoria_id', v)} />
         <ChipLista rotulo={ORIGENS.find((o) => o.id === r.origem)?.nome ?? 'Forma'} valor={r.origem} opcoes={ORIGENS} desativado={des}
           onMudar={(v) => onMudar('origem', v)} />
-        <label className="chip"><span>{fmtData(r.data)}</span><span className="seta" aria-hidden>▾</span>
+        <label className="chip"><span>{l.venc ? `vence ${fmtData(r.data)}` : fmtData(r.data)}</span><span className="seta" aria-hidden>▾</span>
           <input type="date" value={r.data} disabled={des} aria-label="Data" onChange={(e) => e.target.value && onMudar('data', e.target.value)} />
         </label>
         {ehCartao && (
@@ -92,7 +93,7 @@ export default function CartaoChat({ base, l, onMudar, onDesfazer }: {
         )}
       </div>
       <div className="lanc-rodape sm">
-        {l.estado === 'salvo' && <span className="ok">✓ Lançado</span>}
+        {l.estado === 'salvo' && (l.venc ? <span className="aviso-txt">⏳ Em aberto · aparece nos pagamentos até ser paga</span> : <span className="ok">✓ Lançado</span>)}
         {l.estado === 'salvando' && <span className="mut">Salvando…</span>}
         {l.estado === 'pendente' && <span className="mut">Falta uma informação para lançar</span>}
         {l.estado === 'desfeito' && <span className="mut">Apagado</span>}

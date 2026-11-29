@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { supabase, brl } from '../lib/supabase'
 import type { Base } from '../lib/dados'
-import { numero, provisaoMensal } from '../lib/dados'
+import { hoje, numero, provisaoMensal } from '../lib/dados'
 import GruposCategorias from './GruposCategorias'
 
 type Versao = 'principal' | 'alternativa' | 'personalizada'
@@ -83,7 +83,8 @@ export default function Orcamento({ base, recarregarBase }: { base: Base; recarr
       supabase.from('config').select('valor').eq('chave', 'orcamento_versao').maybeSingle(),
       supabase.from('lancamentos').select('categoria_id,valor,data').is('excluido_em', null).eq('tipo', 'despesa')
         .or('reembolso.is.null,reembolso.neq.reembolsado').gte('data', iniAnt).lt('data', `${mes}-01`),
-      supabase.from('vencimentos').select('categoria_id,valor').is('excluido_em', null).eq('status', 'aberta').gte('vencimento', `${mes}-01`).lte('vencimento', `${mes}-${fim}`),
+      // Contas atrasadas de meses anteriores entram na projeção do mês atual (contam no mês em que forem pagas).
+      supabase.from('vencimentos').select('categoria_id,valor').is('excluido_em', null).eq('status', 'aberta').gte('vencimento', mes === hoje().slice(0, 7) ? '1900-01-01' : `${mes}-01`).lte('vencimento', `${mes}-${fim}`),
       supabase.from('orcamento_ajustes').select('grupo_id,delta').is('excluido_em', null).eq('competencia', mes),
     ])
     setAjustes(Object.fromEntries((aj.data ?? []).map((x: { grupo_id: string; delta: number }) => [x.grupo_id, Number(x.delta)])))

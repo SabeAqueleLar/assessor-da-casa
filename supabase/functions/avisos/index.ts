@@ -220,7 +220,7 @@ Deno.serve(async (req) => {
       db.from('grupos').select('id,nome,pct_principal,pct_alternativa,pct_personalizada').is('excluido_em', null),
       db.from('categorias').select('id,grupo_id').is('excluido_em', null),
       db.from('lancamentos').select('categoria_id,valor,vencimento_id,reembolso').is('excluido_em', null).eq('tipo', 'despesa').gte('data', `${mes}-01`).lte('data', `${mes}-${diasMes}`),
-      db.from('vencimentos').select('categoria_id,valor').is('excluido_em', null).eq('status', 'aberta').gte('vencimento', `${mes}-01`).lte('vencimento', `${mes}-${diasMes}`),
+      db.from('vencimentos').select('categoria_id,valor').is('excluido_em', null).eq('status', 'aberta').lte('vencimento', `${mes}-${diasMes}`),
       db.from('receitas_previstas').select('valor').is('excluido_em', null).eq('tipo', 'regular').eq('ativo', true),
       db.from('config').select('valor').eq('chave', 'orcamento_versao').maybeSingle(),
     ])

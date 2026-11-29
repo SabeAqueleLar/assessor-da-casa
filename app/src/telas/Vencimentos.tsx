@@ -42,7 +42,7 @@ export default function Vencimentos({ base }: { base: Base }) {
   const [vencs, setVencs] = useState<Venc[]>([])
   const [verFixas, setVerFixas] = useState(false)
   const [formFixa, setFormFixa] = useState<typeof vazioFixa | null>(null)
-  const [avulso, setAvulso] = useState<typeof vazioAvulso & { arquivo: File | null } | null>(null)
+  const [avulso, setAvulso] = useState<typeof vazioAvulso & { arquivo: File | null; pago?: boolean | null } | null>(null)
   const [pagando, setPagando] = useState<{ v: Venc; valor: string; data: string; forma: string; conta_id: string; cartao_id: string; arquivo: File | null } | null>(null)
   const [editValor, setEditValor] = useState<{ id: string; valor: string; linha: string; arquivo: File | null; categoria_id: string; vencimento: string } | null>(null)
   const [msgEmail, setMsgEmail] = useState('')
@@ -60,7 +60,7 @@ export default function Vencimentos({ base }: { base: Base }) {
     const desde = isoDe(y, m - 3, 1)
     const [f, v] = await Promise.all([
       supabase.from('contas_fixas').select('*').is('excluido_em', null).order('dia_vencimento'),
-      supabase.from('vencimentos').select('*').is('excluido_em', null).gte('vencimento', desde).lte('vencimento', ate).order('vencimento'),
+      supabase.from('vencimentos').select('*').is('excluido_em', null).or(`vencimento.gte.${desde},status.eq.aberta`).lte('vencimento', ate).order('vencimento'),
     ])
     setFixas((f.data ?? []) as Fixa[]); setVencs((v.data ?? []) as Venc[])
   }, [])
@@ -106,9 +106,16 @@ export default function Vencimentos({ base }: { base: Base }) {
     const v = numero(avulso.valor)
     if (!avulso.descricao.trim() || !v) { setErro('Informe descrição e valor.'); return }
     if (!avulso.categoria_id) { setErro('Escolha a categoria.'); return }
+    if (avulso.vencimento < hj && avulso.pago == null) { setErro('Essa conta já foi paga? Escolha Sim ou Não.'); return }
     setOcupado(true)
     try {
       const boleto_path = avulso.arquivo ? await enviarAnexo(avulso.arquivo) : null
+      if (avulso.pago) {
+        // Já paga: vira um gasto lançado (não fica em aberto).
+        const { error } = await supabase.from('lancamentos').insert({ tipo: 'despesa', descricao: avulso.descricao.trim(), estabelecimento: avulso.descricao.trim(), valor: v, data: avulso.vencimento, categoria_id: avulso.categoria_id, origem: 'boleto', anexo_path: boleto_path, status_categoria: 'confirmada', categorizado_por: 'manual' })
+        if (error) throw error
+        setAvulso(null); carregar(); return
+      }
       const { error } = await supabase.from('vencimentos').insert({
         descricao: avulso.descricao.trim(), valor: v, vencimento: avulso.vencimento, categoria_id: avulso.categoria_id,
         linha_digitavel: avulso.linha.replace(/\D/g, '') || null, boleto_path,
@@ -199,8 +206,14 @@ export default function Vencimentos({ base }: { base: Base }) {
           <label>Descrição<input value={avulso.descricao} onChange={(e) => setAvulso({ ...avulso, descricao: e.target.value })} placeholder="Ex.: IPTU parcela 3" /></label>
           <div className="duas">
             <label>Valor (R$)<input inputMode="decimal" value={avulso.valor} onChange={(e) => setAvulso({ ...avulso, valor: e.target.value })} /></label>
-            <label>Vencimento<input type="date" value={avulso.vencimento} onChange={(e) => setAvulso({ ...avulso, vencimento: e.target.value })} /></label>
+            <label>Vencimento<input type="date" value={avulso.vencimento} onChange={(e) => setAvulso({ ...avulso, vencimento: e.target.value, pago: null })} /></label>
           </div>
+          {avulso.vencimento && avulso.vencimento < hj && (
+            <div className="opcoes"><span className="mut sm">Essa conta já foi paga?</span>
+              <button type="button" className={avulso.pago === true ? 'on' : ''} onClick={() => setAvulso({ ...avulso, pago: true })}>Sim, já paguei</button>
+              <button type="button" className={avulso.pago === false ? 'on' : ''} onClick={() => setAvulso({ ...avulso, pago: false })}>Não, está atrasada</button>
+            </div>
+          )}
           <label>Categoria<select value={avulso.categoria_id} onChange={(e) => setAvulso({ ...avulso, categoria_id: e.target.value })}><option value="">Escolha</option>{despesas.map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}</select></label>
           <label>Código de barras (opcional)<input inputMode="numeric" value={avulso.linha} onChange={(e) => setAvulso({ ...avulso, linha: e.target.value })} /></label>
           <label>Boleto (opcional)<input type="file" accept="image/*,application/pdf" onChange={(e) => setAvulso({ ...avulso, arquivo: e.target.files?.[0] ?? null })} /></label>

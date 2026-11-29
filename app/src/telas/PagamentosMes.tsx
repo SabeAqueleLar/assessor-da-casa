@@ -5,7 +5,9 @@ import { fmtData, hoje, numero } from '../lib/dados'
 import { faturaDaCompetencia, faturaDe } from '../lib/financas'
 
 const MESES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro']
-type Item = { id: string; nome: string; valor: number | null; vencimento: string | null; pago: boolean; pago_em: string | null; tipo: 'conta' | 'fatura' | 'fixo' | 'lancado'; categoria_id?: string }
+type Item = { id: string; nome: string; valor: number | null; vencimento: string | null; pago: boolean; pago_em: string | null; tipo: 'conta' | 'fatura' | 'fixo' | 'lancado'; categoria_id?: string; atraso?: boolean }
+type Informar = { categoria_id: string; nome: string; valor: string; vencimento: string; pago: boolean | null; sugValor: number | null; sugDatas: string[] }
+const mesNome = (iso: string) => MESES[Number(iso.slice(5, 7)) - 1].toLowerCase()
 
 // Visão do mês: tudo o que vence no mês (contas e faturas de cartão), o que já foi pago e o que falta.
 export default function PagamentosMes({ base }: { base: Base }) {
@@ -13,7 +15,7 @@ export default function PagamentosMes({ base }: { base: Base }) {
   const [itens, setItens] = useState<Item[]>([])
   const [verPagas, setVerPagas] = useState(false)
   const [proximos, setProximos] = useState<Item[]>([])
-  const [informar, setInformar] = useState<{ categoria_id: string; nome: string; valor: string; vencimento: string } | null>(null)
+  const [informar, setInformar] = useState<Informar | null>(null)
   const [erro, setErro] = useState('')
   const hj = hoje()
 
@@ -25,7 +27,7 @@ export default function PagamentosMes({ base }: { base: Base }) {
     const prox = new Date(y, m, 1)
     const mesProx = `${prox.getFullYear()}-${String(prox.getMonth() + 1).padStart(2, '0')}`
     const fimProx = `${mesProx}-${String(new Date(prox.getFullYear(), prox.getMonth() + 1, 0).getDate()).padStart(2, '0')}`
-    const [v, f, l, g, vp] = await Promise.all([
+    const [v, f, l, g, vp, atr] = await Promise.all([
       supabase.from('vencimentos').select('id,descricao,valor,vencimento,status,pago_em,categoria_id').is('excluido_em', null).gte('vencimento', `${mes}-01`).lte('vencimento', fim),
       supabase.from('faturas').select('id,cartao_id,competencia,status,pago_em').is('excluido_em', null).eq('competencia', `${mes}-01`),
       base.cartoes.length
@@ -34,10 +36,17 @@ export default function PagamentosMes({ base }: { base: Base }) {
       supabase.from('lancamentos').select('categoria_id,valor,data').is('excluido_em', null).eq('tipo', 'despesa').is('vencimento_id', null).gte('data', `${mes}-01`).lte('data', fim),
       // Contas do mês seguinte que já chegaram (ex.: boleto de dezembro recebido em novembro).
       supabase.from('vencimentos').select('id,descricao,valor,vencimento,status,pago_em,categoria_id,criado_em').is('excluido_em', null).gte('vencimento', `${mesProx}-01`).lte('vencimento', fimProx),
+      // Contas de meses anteriores: as que seguem sem pagar acompanham o mês atual até serem pagas; as pagas neste mês contam aqui.
+      supabase.from('vencimentos').select('id,descricao,valor,vencimento,status,pago_em,categoria_id').is('excluido_em', null).lt('vencimento', `${mes}-01`)
+        .or(mes <= hoje().slice(0, 7) ? `status.eq.aberta,pago_em.gte.${mes}-01` : `pago_em.gte.${mes}-01`),
     ])
     const chegaram = (vp.data ?? []).filter((x) => x.criado_em && x.criado_em.slice(0, 10) <= fim)
     setProximos(chegaram.map((x) => ({ id: x.id, nome: x.descricao, valor: x.valor != null ? Number(x.valor) : null, vencimento: x.vencimento, pago: x.status === 'paga', pago_em: x.pago_em, tipo: 'conta' as const })))
     const lista: Item[] = (v.data ?? []).map((x) => ({ id: x.id, nome: x.descricao, valor: x.valor != null ? Number(x.valor) : null, vencimento: x.vencimento, pago: x.status === 'paga', pago_em: x.pago_em, tipo: 'conta' }))
+    for (const x of atr.data ?? []) {
+      if (x.status === 'paga' && !(x.pago_em && x.pago_em >= `${mes}-01` && x.pago_em <= fim)) continue
+      lista.push({ id: x.id, nome: `${x.descricao} · ${mesNome(x.vencimento)}`, valor: x.valor != null ? Number(x.valor) : null, vencimento: x.vencimento, pago: x.status === 'paga', pago_em: x.pago_em, tipo: 'conta', atraso: true })
+    }
     for (const c of base.cartoes) {
       const fat = faturaDaCompetencia(c, `${mes}-01`)
       const total = (l.data ?? []).filter((x) => x.cartao_id === c.id && faturaDe(c, x.data).competencia === `${mes}-01`)
@@ -65,13 +74,34 @@ export default function PagamentosMes({ base }: { base: Base }) {
     if (!informar) return
     setErro('')
     const valor = informar.valor.trim() ? numero(informar.valor) : null
-    if (!informar.vencimento) { setErro('Informe o vencimento.'); return }
+    if (!informar.vencimento) { setErro('Escolha o vencimento.'); return }
+    // Vencimento já passou: precisa saber se foi paga.
+    if (informar.vencimento < hj && informar.pago == null) { setErro('Essa conta já foi paga? Escolha Sim ou Não.'); return }
+    if (informar.pago) {
+      if (!valor) { setErro('Para registrar como paga, informe o valor.'); return }
+      const { error } = await supabase.from('lancamentos').insert({ tipo: 'despesa', descricao: informar.nome, estabelecimento: informar.nome, valor, data: informar.vencimento, categoria_id: informar.categoria_id, origem: 'boleto', status_categoria: 'confirmada', categorizado_por: 'manual' })
+      if (error) { setErro('Não foi possível salvar.'); return }
+      setInformar(null); carregar(); return
+    }
     const { error } = await supabase.from('vencimentos').insert({ descricao: informar.nome, valor, vencimento: informar.vencimento, categoria_id: informar.categoria_id, status: 'aberta' })
     if (error) { setErro('Não foi possível salvar.'); return }
     setInformar(null); carregar()
   }
 
   useEffect(() => { carregar() }, [carregar])
+
+  // Abre o "Informar" já com opções para tocar: o valor da última conta e datas no mesmo dia do último vencimento.
+  async function abrirInformar(i: Item) {
+    setErro('')
+    const ini: Informar = { categoria_id: i.categoria_id!, nome: i.nome, valor: '', vencimento: '', pago: null, sugValor: null, sugDatas: [] }
+    setInformar(ini)
+    const { data } = await supabase.from('vencimentos').select('valor,vencimento').is('excluido_em', null).eq('categoria_id', i.categoria_id!).order('vencimento', { ascending: false }).limit(1)
+    const ult = data?.[0]
+    const [yy, mm] = mes.split('-').map(Number)
+    const dia = ult ? Number(ult.vencimento.slice(8, 10)) : null
+    const naData = (k: number) => { const d = new Date(yy, mm - 1 + k, 1); const ultimo = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(Math.min(dia!, ultimo)).padStart(2, '0')}` }
+    setInformar((x) => x && x.categoria_id === ini.categoria_id ? { ...x, sugValor: ult?.valor != null ? Number(ult.valor) : null, sugDatas: dia ? [naData(0), naData(-1)] : [] } : x)
+  }
 
   const [y, m] = mes.split('-').map(Number)
   const mudar = (k: number) => { const d = new Date(y, m - 1 + k, 1); setMes(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`) }
@@ -112,18 +142,34 @@ export default function PagamentosMes({ base }: { base: Base }) {
               {informar && i.tipo === 'fixo' && informar.categoria_id === i.categoria_id ? (
                 <div className="form pm-informar">
                   <strong>{i.nome}</strong>
+                  {informar.sugValor != null && (
+                    <div className="opcoes"><span className="mut sm">Valor:</span>
+                      <button type="button" className={informar.valor === String(informar.sugValor).replace('.', ',') ? 'on' : ''} onClick={() => setInformar({ ...informar, valor: String(informar.sugValor).replace('.', ',') })}>{brl(informar.sugValor)} (última)</button>
+                    </div>
+                  )}
+                  {informar.sugDatas.length > 0 && (
+                    <div className="opcoes"><span className="mut sm">Vencimento:</span>
+                      {informar.sugDatas.map((d) => <button key={d} type="button" className={informar.vencimento === d ? 'on' : ''} onClick={() => setInformar({ ...informar, vencimento: d, pago: d < hj ? informar.pago : null })}>{fmtData(d)}</button>)}
+                    </div>
+                  )}
                   <div className="duas">
-                    <label>Valor (R$)<input inputMode="decimal" autoFocus value={informar.valor} onChange={(e) => setInformar({ ...informar, valor: e.target.value })} placeholder="se já souber" /></label>
-                    <label>Vencimento<input type="date" value={informar.vencimento} onChange={(e) => setInformar({ ...informar, vencimento: e.target.value })} /></label>
+                    <label>Valor (R$)<input inputMode="decimal" value={informar.valor} onChange={(e) => setInformar({ ...informar, valor: e.target.value })} placeholder="se já souber" /></label>
+                    <label>Vencimento<input type="date" value={informar.vencimento} onChange={(e) => setInformar({ ...informar, vencimento: e.target.value, pago: e.target.value < hj ? informar.pago : null })} /></label>
                   </div>
+                  {informar.vencimento && informar.vencimento < hj && (
+                    <div className="opcoes"><span className="mut sm">Essa conta já foi paga?</span>
+                      <button type="button" className={informar.pago === true ? 'on' : ''} onClick={() => setInformar({ ...informar, pago: true })}>Sim, já paguei</button>
+                      <button type="button" className={informar.pago === false ? 'on' : ''} onClick={() => setInformar({ ...informar, pago: false })}>Não, está atrasada</button>
+                    </div>
+                  )}
                   {erro && <p className="erro sm">{erro}</p>}
                   <div className="linha"><button className="pri" onClick={salvarInformado}>Salvar</button><button className="sec" onClick={() => setInformar(null)}>Cancelar</button></div>
                 </div>
               ) : <>
                 <span className="pm-marca" aria-hidden>○</span>
-                <span className="pm-nome">{i.nome}<small className="mut">{i.tipo === 'fatura' ? 'cartão · ' : ''}{quando(i)}</small></span>
+                <span className="pm-nome">{i.nome}<small className={i.atraso ? 'erro' : 'mut'}>{i.atraso ? 'atrasada · ' : i.tipo === 'fatura' ? 'cartão · ' : ''}{quando(i)}</small></span>
                 {i.tipo === 'fixo'
-                  ? <button className="link" onClick={() => { setErro(''); setInformar({ categoria_id: i.categoria_id!, nome: i.nome, valor: '', vencimento: '' }) }}>Informar</button>
+                  ? <button className="link" onClick={() => abrirInformar(i)}>Informar</button>
                   : <span className="pm-valor">{i.valor != null ? brl(i.valor) : '—'}</span>}
               </>}
             </li>
@@ -131,7 +177,7 @@ export default function PagamentosMes({ base }: { base: Base }) {
           {verPagas && pagas.map((i) => (
             <li key={i.id} className="paga">
               <span className="pm-marca" aria-hidden>✓</span>
-              <span className="pm-nome">{i.nome}<small className="mut">{i.tipo === 'lancado' ? `lançado${i.pago_em ? ` até ${fmtData(i.pago_em)}` : ''}` : `pago${i.pago_em ? ` em ${fmtData(i.pago_em)}` : ''}`}</small></span>
+              <span className="pm-nome">{i.nome}<small className="mut">{i.atraso ? 'atrasada · ' : ''}{i.tipo === 'lancado' ? `lançado${i.pago_em ? ` até ${fmtData(i.pago_em)}` : ''}` : `pago${i.pago_em ? ` em ${fmtData(i.pago_em)}` : ''}`}</small></span>
               <span className="pm-valor">{i.valor != null ? brl(i.valor) : '—'}</span>
             </li>
           ))}

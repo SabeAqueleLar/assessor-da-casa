@@ -370,3 +370,10 @@ input[type=checkbox] { accent-color: var(--green); width: 20px; height: 20px; mi
 .modo-conversa .barra-msg textarea { border-color: #4d8dff; }
 .modo-conversa .redondo { background: #4d8dff; color: #fff; }
 .msg-acoes.outro { align-self: flex-start; }
+
+/* ---------- opções para tocar (evita digitar) */
+.opcoes { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 4px 0; }
+.opcoes > span { width: 100%; }
+.opcoes button { min-height: 34px; padding: 0 12px; border-radius: 17px; border: 1px solid var(--line); background: var(--card); color: var(--ink); font: inherit; font-size: 13px; font-weight: 600; }
+.opcoes button.on { border-color: var(--green); background: var(--green-soft); }
+.aviso-txt { color: #e0a43a; font-weight: 600; }
