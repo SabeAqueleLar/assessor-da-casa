@@ -26,10 +26,18 @@ export default function Pin({ email, onOk }: { email: string; onOk: () => void }
       setOcupado(false)
       setPin('')
       if (error) { setErro('Não foi possível verificar. Tente de novo.'); return }
-      const r = data as { ok: boolean; motivo?: string }
+      const r = data as { ok: boolean; motivo?: string; ate?: string; restantes?: number }
       if (r.ok) onOk()
-      else if (r.motivo === 'bloqueado') setErro('Muitas tentativas. Aguarde 1 minuto.')
-      else setErro('PIN incorreto.')
+      else if (r.motivo === 'sair') {
+        // 10 erros: encerra a sessão; para voltar é preciso entrar com e-mail e senha e criar um PIN novo.
+        alert('Muitas tentativas de PIN. Por segurança, entre de novo com e-mail e senha.')
+        await supabase.auth.signOut()
+      }
+      else if (r.motivo === 'bloqueado') {
+        const min = r.ate ? Math.max(1, Math.ceil((Date.parse(r.ate) - Date.now()) / 60000)) : 1
+        setErro(`Muitas tentativas. Aguarde ${min} minuto${min === 1 ? '' : 's'}.`)
+      }
+      else setErro(r.restantes != null && r.restantes <= 2 ? `PIN incorreto. Mais ${r.restantes} tentativa${r.restantes === 1 ? '' : 's'} antes do bloqueio.` : 'PIN incorreto.')
     } else if (etapa === 'criar') {
       setPrimeiro(valor); setPin(''); setEtapa('confirmar')
     } else if (etapa === 'confirmar') {

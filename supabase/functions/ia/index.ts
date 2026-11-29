@@ -68,19 +68,25 @@ Se o anexo for um holerite/contracheque: "eh_holerite" = true, "tipo" = "receita
 Regras: no comprovante, use o valor total pago, a data da transação e o nome do recebedor como estabelecimento; a mensagem do usuário prevalece se contradizer o anexo. Datas relativas ("ontem", "dia 10") a partir de hoje; sem data, hoje. Valor em reais com ponto decimal. "duvida" = true se a categoria for incerta (ex.: loja que vende de tudo).
 Mensagem: """${texto || '(sem texto, só o anexo)'}"""`
       const modelo = 'claude-haiku-5-5'
+      // Reserva o gasto antes de chamar a IA (trava única no banco: chamadas em paralelo não furam o limite).
+      const estimativa = bloco ? 0.03 : 0.002
+      const { data: reserva } = await servico.rpc('reservar_ia', { estimativa, uid: auth.user?.id ?? null, finalidade: bloco ? 'interpretar_anexo' : 'interpretar' })
+      if (!reserva) return json({ erro: 'limite_atingido', gasto_usd: gasto, limite_usd: limite })
       const r = await fetch('https://api.anthropic.com/v1/messages', {
         method: 'POST',
         headers: { 'x-api-key': chave, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
         body: JSON.stringify({ model: modelo, max_tokens: 800, messages: [{ role: 'user', content: bloco ? [bloco, { type: 'text', text: prompt }] : prompt }] }),
       })
-      if (!r.ok) return json({ erro: 'falha_ia', status: r.status })
+      if (!r.ok) {
+        await servico.from('ia_uso').update({ modelo, custo_usd: 0 }).eq('id', reserva)
+        return json({ erro: 'falha_ia', status: r.status })
+      }
       const resp = await r.json()
       const tin = resp.usage?.input_tokens ?? 0, tout = resp.usage?.output_tokens ?? 0
       const p = PRECOS[modelo]
-      await servico.from('ia_uso').insert({
-        user_id: auth.user?.id ?? null, modelo, finalidade: bloco ? 'interpretar_anexo' : 'interpretar',
-        tokens_entrada: tin, tokens_saida: tout, custo_usd: (tin * p.in + tout * p.out) / 1e6,
-      })
+      await servico.from('ia_uso').update({
+        modelo, tokens_entrada: tin, tokens_saida: tout, custo_usd: (tin * p.in + tout * p.out) / 1e6,
+      }).eq('id', reserva)
       const textoResp: string = resp.content?.map((c: { text?: string }) => c.text ?? '').join('') ?? ''
       const ini = textoResp.indexOf('{'), fim = textoResp.lastIndexOf('}')
       if (ini < 0 || fim < 0) return json({ erro: 'resposta_invalida' })
@@ -91,6 +97,7 @@ Mensagem: """${texto || '(sem texto, só o anexo)'}"""`
 
     return json({ erro: 'acao_desconhecida' }, 400)
   } catch (e) {
-    return json({ erro: 'falha', detalhe: String(e).slice(0, 200) }, 500)
+    console.error('ia falhou', e)
+    return json({ erro: 'falha' }, 500)
   }
 })

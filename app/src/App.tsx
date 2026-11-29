@@ -4,18 +4,21 @@ import { supabase } from './lib/supabase'
 import Login from './telas/Login'
 import Pin from './telas/Pin'
 import Shell from './telas/Shell'
+import NovaSenha from './telas/NovaSenha'
 
 const BLOQUEIO_MS = 5 * 60 * 1000
 
 export default function App() {
   const [sessao, setSessao] = useState<Session | null | undefined>(undefined)
   const [desbloqueado, setDesbloqueado] = useState(false)
+  const [recuperando, setRecuperando] = useState(false)
   const ultimaAtividade = useRef(Date.now())
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => setSessao(data.session))
-    const { data } = supabase.auth.onAuthStateChange((_e, s) => {
+    const { data } = supabase.auth.onAuthStateChange((e, s) => {
       setSessao(s)
+      if (e === 'PASSWORD_RECOVERY') setRecuperando(true)
       if (!s) setDesbloqueado(false)
     })
     return () => data.subscription.unsubscribe()
@@ -46,6 +49,7 @@ export default function App() {
 
   if (sessao === undefined) return <div className="carregando">Carregando…</div>
   if (!sessao) return <Login />
+  if (recuperando) return <NovaSenha onFim={() => setRecuperando(false)} />
   if (!desbloqueado)
     return <Pin email={sessao.user.email ?? ''} onOk={() => { ultimaAtividade.current = Date.now(); setDesbloqueado(true) }} />
   return <Shell sessao={sessao} onBloquear={bloquear} />
