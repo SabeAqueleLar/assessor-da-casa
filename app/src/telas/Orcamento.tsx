@@ -300,7 +300,7 @@ export default function Orcamento({ base, recarregarBase }: { base: Base; recarr
                 <span className="g-val">{brl(g.gasto)} <span className="mut sm">de {brl(g.meta)}{g.ajuste ? ' (reajustada)' : ''}</span></span>
               </button>
               {g.somaCats > 0 && g.metaMetodo > 0 && Math.abs(g.somaCats - g.metaMetodo) >= 1 && (
-                <p className={`sm ${g.somaCats > g.metaMetodo ? 'erro' : 'mut'}`}>Metas das despesas somam {brl(g.somaCats)}; pelo método ({g.pct}% da renda) seriam {brl(g.metaMetodo)}.</p>
+                <p className={`sm ${g.somaCats > g.metaMetodo ? 'erro' : 'mut'}`}>Suas metas: {brl(g.somaCats)} = {(g.somaCats / renda * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}% da renda · Deveria ser: {g.pct}% = {brl(g.metaMetodo)}{g.somaCats > g.metaMetodo ? ` (${brl(g.somaCats - g.metaMetodo)} acima)` : ` (sobram ${brl(g.metaMetodo - g.somaCats)})`}</p>
               )}
               <Comparativo {...comparativo(g.cats.map((c) => c.id), g.projecao)} mesAtual={mesAtual} nomeMesAnt={nomeMesAnt} nMeses={mesesComDados.length} />
               <Barra gasto={g.gasto} meta={g.meta} projecao={g.projecao} ritmo={mesAtual ? ritmo : 1} />
