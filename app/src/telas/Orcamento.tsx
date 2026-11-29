@@ -155,11 +155,14 @@ export default function Orcamento({ base, recarregarBase }: { base: Base; recarr
     const cats = base.categorias.filter((c) => c.grupo_id === g.id && c.tipo === 'despesa')
     const gasto = cats.reduce((s, c) => s + (porCategoria[c.id] ?? 0), 0)
     const pct = Number(versao === 'principal' ? g.pct_principal : versao === 'alternativa' ? g.pct_alternativa : (g.pct_personalizada ?? g.pct_principal))
-    const metaBase = (renda * pct) / 100
+    const metaMetodo = (renda * pct) / 100
+    // Meta do grupo = soma das metas das categorias, quando elas existem; senão, a % do método sobre a renda.
+    const somaCats = cats.reduce((s, c) => s + Number(c.limite ?? 0), 0)
+    const metaBase = somaCats > 0 ? somaCats : metaMetodo
     const ajuste = ajustes[g.id] ?? 0
     const meta = Math.max(0, metaBase + ajuste)
     const projecao = cats.reduce((s, c) => s + projCat(c.id), 0)
-    return { ...g, pct, metaBase, ajuste, meta, gasto, projecao, risco: risco(projecao, meta), cats }
+    return { ...g, pct, metaBase, metaMetodo, somaCats, ajuste, meta, gasto, projecao, risco: risco(projecao, meta), cats }
   }).sort((a, b) => b.risco - a.risco || a.ordem - b.ordem)
 
   // Itens que pedem atenção: grupos e categorias com meta cuja projeção passa de 90% dela.
@@ -296,6 +299,9 @@ export default function Orcamento({ base, recarregarBase }: { base: Base; recarr
                 <span className="g-nome">{g.nome} <span className="mut sm">{g.pct}%{g.pct !== Number(g.pct_principal) ? <span className="ideal"> · ideal {Number(g.pct_principal)}%</span> : null}</span></span>
                 <span className="g-val">{brl(g.gasto)} <span className="mut sm">de {brl(g.meta)}{g.ajuste ? ' (reajustada)' : ''}</span></span>
               </button>
+              {g.somaCats > 0 && g.metaMetodo > 0 && Math.abs(g.somaCats - g.metaMetodo) >= 1 && (
+                <p className={`sm ${g.somaCats > g.metaMetodo ? 'erro' : 'mut'}`}>Metas das despesas somam {brl(g.somaCats)}; pelo método ({g.pct}% da renda) seriam {brl(g.metaMetodo)}.</p>
+              )}
               <Comparativo {...comparativo(g.cats.map((c) => c.id), g.projecao)} mesAtual={mesAtual} nomeMesAnt={nomeMesAnt} nMeses={mesesComDados.length} />
               <Barra gasto={g.gasto} meta={g.meta} projecao={g.projecao} ritmo={mesAtual ? ritmo : 1} />
               {(aberto === g.id || editando || (aberto === null && g.risco > 1)) && (
