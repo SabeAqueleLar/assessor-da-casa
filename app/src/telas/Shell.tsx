@@ -23,10 +23,10 @@ const ABAS: { id: Aba; nome: string; icone: React.ReactNode }[] = [
 ]
 
 export default function Shell({ sessao, onBloquear }: { sessao: Session; onBloquear: () => void }) {
-  // Abre na aba pedida pela notificação (?aba=contas, ?aba=orcamento, ?aba=lancar).
+  // Abre sempre no Assessor, salvo quando a notificação pede outra aba (?aba=contas, ?aba=orcamento...).
   const [aba, setAba] = useState<Aba>(() => {
     const a = new URLSearchParams(window.location.search).get('aba')
-    return (['inicio', 'lancar', 'contas', 'orcamento', 'mais'] as const).includes(a as Aba) ? (a as Aba) : 'inicio'
+    return (['inicio', 'lancar', 'contas', 'orcamento', 'mais'] as const).includes(a as Aba) ? (a as Aba) : 'lancar'
   })
   const [base, setBase] = useState<Base | null>(null)
   const [iaAtiva, setIaAtiva] = useState(false)
