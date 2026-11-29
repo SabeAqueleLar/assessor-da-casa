@@ -3,7 +3,23 @@ self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
 
 // Sem cache offline de dados financeiros: tudo vem sempre do servidor.
-self.addEventListener('fetch', () => {});
+// Única exceção: "Compartilhar > Assessor" de outro app. O arquivo fica guardado só até o app abrir e pegá-lo.
+self.addEventListener('fetch', (event) => {
+  const url = new URL(event.request.url);
+  if (event.request.method !== 'POST' || url.origin !== self.location.origin || url.pathname !== '/compartilhar') return;
+  event.respondWith((async () => {
+    try {
+      const form = await event.request.formData();
+      const cache = await caches.open('compartilhado');
+      for (const k of await cache.keys()) await cache.delete(k);
+      const arq = form.getAll('arquivo').find((f) => f && typeof f !== 'string' && f.size > 0);
+      if (arq) await cache.put('/compartilhado/arquivo', new Response(arq, { headers: { 'Content-Type': arq.type || 'application/octet-stream', 'X-Nome': encodeURIComponent(arq.name || 'arquivo') } }));
+      const texto = [form.get('titulo'), form.get('texto'), form.get('link')].filter((x) => typeof x === 'string' && x.trim()).join(' ');
+      if (texto) await cache.put('/compartilhado/texto', new Response(texto));
+    } catch (e) { /* segue para o app mesmo assim */ }
+    return Response.redirect('/?aba=lancar&compartilhado=1', 303);
+  })());
+});
 
 self.addEventListener('push', (event) => {
   let dados = { titulo: 'Assessor da Casa', corpo: '', url: '/' };

@@ -247,6 +247,32 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome, meuId }: { ba
     rec.current.stop()
   }
 
+  // Arquivo recebido pelo "Compartilhar" do celular: anexa e manda direto para o Assessor ler e conferir se já foi lançado.
+  const [enviarCompartilhado, setEnviarCompartilhado] = useState(false)
+  useEffect(() => {
+    if (!new URLSearchParams(window.location.search).has('compartilhado') || !('caches' in window)) return
+    history.replaceState(null, '', '/')
+    ;(async () => {
+      const cache = await caches.open('compartilhado')
+      const rArq = await cache.match('/compartilhado/arquivo'), rTxt = await cache.match('/compartilhado/texto')
+      const txt = rTxt ? (await rTxt.text()).trim() : ''
+      if (rArq) {
+        const blob = await rArq.blob()
+        const nome = decodeURIComponent(rArq.headers.get('X-Nome') ?? 'arquivo')
+        setArquivo(new File([blob], nome, { type: blob.type || rArq.headers.get('Content-Type') || '' }))
+      }
+      for (const k of await cache.keys()) await cache.delete(k)
+      if (txt && !/^https?:\/\/\S+$/.test(txt)) setTexto(txt.slice(0, 500))
+      if (rArq || txt) { setModo('assessor'); setEnviarCompartilhado(true) }
+    })().catch(() => {})
+  }, [])
+  useEffect(() => {
+    if (!enviarCompartilhado) return
+    setEnviarCompartilhado(false)
+    enviar()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [enviarCompartilhado])
+
   function escolher(f: File | null, holerite = false) { setArquivo(f); setEhHolerite(holerite && !!f); setMenu(false); setDica('') }
 
   async function abrirHolerite(arq: File | null, sug: SugestaoHolerite | null, funcionario: string | null, aviso?: string) {
