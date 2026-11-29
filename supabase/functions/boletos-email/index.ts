@@ -1,0 +1,323 @@
+// Boletos por e-mail do Assessor da Casa.
+// Lê a caixa urcontas19 (IMAP + senha de app), aceita só e-mails dos membros do lar com autenticação válida,
+// tira do PDF (ou do texto) a linha digitável, valor, vencimento, beneficiário e Pix, e cria a conta a pagar
+// em Vencimentos com o boleto anexado. E-mail que não é boleto é ignorado. Avisa no celular.
+// Chamado pelo agendador (x-cron-secret) a cada 15 min, ou por um membro logado ("Buscar agora").
+import 'jsr:@supabase/functions-js/edge-runtime.d.ts'
+import { createClient } from 'npm:@supabase/supabase-js@2'
+import PostalMime from 'npm:postal-mime@2.4'
+import { extractText, getDocumentProxy } from 'npm:unpdf@1'
+
+const CORS = {
+  'Access-Control-Allow-Origin': 'https://assessor-da-casa.vercel.app',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-cron-secret',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+}
+const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...CORS, 'Content-Type': 'application/json' } })
+const te = new TextEncoder(), td = new TextDecoder()
+
+// ---------- IMAP mínimo (só o necessário: login, buscar não lidos, baixar, marcar como lido)
+class Imap {
+  private conn!: Deno.TlsConn
+  private buf = new Uint8Array(0)
+  private n = 0
+  async abrir() { this.conn = await Deno.connectTls({ hostname: 'imap.gmail.com', port: 993 }); await this.linha() }
+  private async encher() {
+    const p = new Uint8Array(65536)
+    const k = await this.conn.read(p)
+    if (k === null) throw new Error('IMAP fechou a conexão')
+    const novo = new Uint8Array(this.buf.length + k); novo.set(this.buf); novo.set(p.subarray(0, k), this.buf.length); this.buf = novo
+  }
+  private async linha(): Promise<string> {
+    for (;;) {
+      const i = this.buf.findIndex((b, j) => b === 13 && this.buf[j + 1] === 10)
+      if (i >= 0) { const l = td.decode(this.buf.subarray(0, i)); this.buf = this.buf.slice(i + 2); return l }
+      await this.encher()
+    }
+  }
+  private async bytes(n: number) {
+    while (this.buf.length < n) await this.encher()
+    const r = this.buf.slice(0, n); this.buf = this.buf.slice(n); return r
+  }
+  async cmd(c: string) {
+    const tag = `A${++this.n}`
+    await this.conn.write(te.encode(`${tag} ${c}\r\n`))
+    const linhas: string[] = [], literais: Uint8Array[] = []
+    for (;;) {
+      let l = await this.linha()
+      const lit = l.match(/\{(\d+)\}$/)
+      if (lit) { literais.push(await this.bytes(Number(lit[1]))); l += await this.linha() }
+      if (l.startsWith(tag + ' ')) {
+        if (!l.startsWith(tag + ' OK')) throw new Error(`IMAP: ${l.slice(0, 120)}`)
+        return { linhas, literais }
+      }
+      linhas.push(l)
+    }
+  }
+  fechar() { try { this.conn.close() } catch { /* já fechada */ } }
+}
+
+// ---------- boleto: linha digitável, valor e vencimento
+const so = (t: string) => t.replace(/\D/g, '')
+export function mod10(n: string) {
+  let s = 0, p = 2
+  for (let i = n.length - 1; i >= 0; i--) { let x = Number(n[i]) * p; if (x > 9) x = Math.floor(x / 10) + (x % 10); s += x; p = p === 2 ? 1 : 2 }
+  return (10 - (s % 10)) % 10
+}
+export function mod11(n: string) {
+  let s = 0, p = 2
+  for (let i = n.length - 1; i >= 0; i--) { s += Number(n[i]) * p; p = p === 9 ? 2 : p + 1 }
+  return s % 11
+}
+type Boleto = { linha: string; tipo: 'bancario' | 'arrecadacao'; valor: number | null; vencimento: string | null }
+
+function lerBancario(d: string): Boleto | null {
+  if (d.length !== 47) return null
+  if (mod10(d.slice(0, 9)) !== Number(d[9]) || mod10(d.slice(10, 20)) !== Number(d[20]) || mod10(d.slice(21, 31)) !== Number(d[31])) return null
+  const barras = d.slice(0, 4) + d.slice(33, 47) + d.slice(4, 9) + d.slice(10, 20) + d.slice(21, 31)
+  const r = 11 - mod11(barras)
+  if ((r === 0 || r === 10 || r === 11 ? 1 : r) !== Number(d[32])) return null
+  const fator = Number(d.slice(33, 37)), valor = Number(d.slice(37, 47)) / 100
+  let vencimento: string | null = null
+  if (fator > 0) {
+    // O fator de vencimento recomeçou em 1000 em 22/02/2025; fica a data mais próxima de hoje.
+    const dia = 864e5, hoje = Date.now()
+    const c1 = Date.UTC(1997, 9, 7) + fator * dia
+    const c2 = Date.UTC(2025, 1, 22) + (fator - 1000) * dia
+    vencimento = new Date(Math.abs(c1 - hoje) < Math.abs(c2 - hoje) ? c1 : c2).toISOString().slice(0, 10)
+  }
+  return { linha: d, tipo: 'bancario', valor: valor || null, vencimento }
+}
+function lerArrecadacao(d: string): Boleto | null {
+  if (d.length !== 48 || d[0] !== '8') return null
+  const usa10 = d[2] === '6' || d[2] === '7'
+  for (let b = 0; b < 4; b++) {
+    const bloco = d.slice(b * 12, b * 12 + 11), dv = Number(d[b * 12 + 11])
+    if (usa10) { if (mod10(bloco) !== dv) return null }
+    else { const r = mod11(bloco); const ok = [r === 0 || r === 1 ? 0 : 11 - r, r === 10 ? 1 : r === 0 || r === 1 ? 0 : 11 - r]; if (!ok.includes(dv)) return null }
+  }
+  const barras = [0, 1, 2, 3].map((b) => d.slice(b * 12, b * 12 + 11)).join('')
+  const valor = d[2] === '6' || d[2] === '8' ? Number(barras.slice(4, 15)) / 100 : null
+  return { linha: d, tipo: 'arrecadacao', valor: valor || null, vencimento: null }
+}
+export function acharBoleto(texto: string): Boleto | null {
+  const candidatos = texto.match(/[\d][\d.\s-]{40,80}[\d]/g) ?? []
+  for (const c of candidatos) {
+    const d = so(c)
+    for (const tam of [47, 48]) for (let i = 0; i + tam <= d.length; i++) {
+      const b = tam === 47 ? lerBancario(d.slice(i, i + tam)) : lerArrecadacao(d.slice(i, i + tam))
+      if (b) return b
+    }
+  }
+  return null
+}
+export function acharVencimento(texto: string): string | null {
+  const m = texto.match(/venc[a-z]*\.?[^0-9]{0,40}(\d{2})\/(\d{2})\/(\d{4})/i)
+  return m ? `${m[3]}-${m[2]}-${m[1]}` : null
+}
+export function acharBeneficiario(texto: string) {
+  const plano = texto.replace(/\s+/g, ' ')
+  const i = plano.search(/benefici[aá]rio|cedente/i)
+  const trecho = i >= 0 ? plano.slice(i, i + 220) : ''
+  const doc = (trecho.match(/\d{2}\.?\d{3}\.?\d{3}\/?\d{4}-?\d{2}/) ?? plano.match(/\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}/))?.[0] ?? null
+  const nome = trecho.replace(/^(benefici[aá]rio|cedente)( final)?\s*[:\-]?\s*/i, '').split(/ (CNPJ|CPF|Ag[eê]ncia|Endere|Nosso|\d{2}\.\d{3})/i)[0].trim().slice(0, 60).replace(/[\s\-–:,.]+$/, '')
+  return { nome: nome.length >= 3 ? nome : null, doc: doc ? so(doc) : null }
+}
+export function acharPix(texto: string) {
+  const m = texto.replace(/\s+/g, '').match(/000201[0-9A-Za-z.\-_@:/*]{20,500}?6304[0-9A-F]{4}/)
+  return m?.[0] ?? null
+}
+const normalizar = (t: string) => t.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim()
+const brl = (n: number) => n.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
+const ddmm = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`
+
+export async function textoPdf(buf: ArrayBuffer) {
+  try {
+    const pdf = await getDocumentProxy(new Uint8Array(buf))
+    const { text } = await extractText(pdf, { mergePages: true })
+    return Array.isArray(text) ? text.join('\n') : text
+  } catch { return '' }   // PDF protegido por senha ou só imagem
+}
+
+// Autenticação do remetente (o Gmail registra o resultado de DKIM/SPF/DMARC no cabeçalho).
+// Devolve o membro que mandou: encaminhamento manual (From = membro, autenticado) ou
+// encaminhamento automático por filtro do Gmail (remetente de envelope "membro+caf_=...@gmail.com" com SPF ok).
+export function membroRemetente(headers: { key: string; value: string }[], de: string, permitidos: Set<string>): string | null {
+  const ar = headers.filter((h) => h.key.toLowerCase() === 'authentication-results').map((h) => h.value.toLowerCase()).join(' ; ')
+  if (!ar) return null
+  const esc = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const dominio = de.split('@')[1]
+  if (permitidos.has(de) && dominio && (new RegExp(`dmarc=pass[^;]*header\\.from=${esc(dominio)}`).test(ar) || new RegExp(`dkim=pass[^;]*header\\.i=@${esc(dominio)}`).test(ar))) return de
+  const envelope = ar.match(/spf=pass[^;]*smtp\.mailfrom=([^\s;]+)/)?.[1]
+  const base = envelope?.match(/^([^+@]+)\+caf_=[^@]*@(gmail\.com|googlemail\.com)$/)
+  if (base && permitidos.has(`${base[1]}@gmail.com`)) return `${base[1]}@gmail.com`
+  return null
+}
+
+Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS })
+  const url = Deno.env.get('SUPABASE_URL')!
+  const db = createClient(url, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!)
+
+  // Autorização: agendador (segredo) ou membro logado.
+  const cron = req.headers.get('x-cron-secret')
+  let quem: string | null = null
+  if (cron) {
+    const { data: s } = await db.rpc('obter_segredo', { nome: 'cron_secret' })
+    if (!s || cron !== s) return json({ erro: 'nao_autorizado' }, 401)
+  } else {
+    const u = createClient(url, Deno.env.get('SUPABASE_ANON_KEY')!, { global: { headers: { Authorization: req.headers.get('Authorization') ?? '' } } })
+    const { data: m } = await u.rpc('is_membro')
+    const { data: a } = await u.auth.getUser()
+    if (!m || !a.user) return json({ erro: 'nao_autorizado' }, 401)
+    quem = a.user.id
+  }
+
+  const usuario = Deno.env.get('GMAIL_USUARIO'), senha = (Deno.env.get('GMAIL_SENHA_APP') ?? '').replace(/\s+/g, '')
+  if (!usuario || !senha) return json({ erro: 'sem_credenciais' }, 500)
+
+  const [{ data: mb }, { data: cv }, { data: regras }, { data: fixas }] = await Promise.all([
+    db.from('membros').select('email'), db.from('convites').select('email'),
+    db.from('regras').select('padrao,tipo_match,categoria_id').is('excluido_em', null),
+    db.from('contas_fixas').select('id,descricao,categoria_id').is('excluido_em', null),
+  ])
+  const permitidos = new Set([...(mb ?? []), ...(cv ?? [])].map((x: { email: string }) => x.email.toLowerCase()))
+
+  const imap = new Imap()
+  const resumo = { lidos: 0, boletos: 0, ignorados: 0, recusados: 0, falhas: 0 }
+  const avisos: { titulo: string; corpo: string }[] = []
+  try {
+    await imap.abrir()
+    await imap.cmd(`LOGIN "${usuario}" "${senha}"`)
+    await imap.cmd('SELECT INBOX')
+    const busca = await imap.cmd('UID SEARCH UNSEEN')
+    const uids = (busca.linhas.find((l) => l.startsWith('* SEARCH')) ?? '').replace('* SEARCH', '').trim().split(/\s+/).filter(Boolean).slice(0, 15)
+
+    for (const uid of uids) {
+      resumo.lidos++
+      try {
+        const f = await imap.cmd(`UID FETCH ${uid} (BODY.PEEK[])`)
+        const bruto = f.literais[0]
+        if (!bruto) continue
+        const email = await PostalMime.parse(bruto)
+        const de = (email.from?.address ?? '').toLowerCase()
+        const msgId = email.messageId ?? `uid-${uid}`
+        const jaVisto = await db.from('emails_processados').select('id').eq('message_id', msgId).maybeSingle()
+        if (jaVisto.data) { await imap.cmd(`UID STORE ${uid} +FLAGS (\\Seen)`); continue }
+        const registrar = (resultado: string, vencimento_id: string | null = null) =>
+          db.from('emails_processados').insert({ message_id: msgId, remetente: de, assunto: (email.subject ?? '').slice(0, 200), resultado, vencimento_id })
+
+        if (!membroRemetente(email.headers, de, permitidos)) {
+          resumo.recusados++; await registrar(permitidos.has(de) ? 'recusado_autenticacao' : 'recusado_remetente')
+          await imap.cmd(`UID STORE ${uid} +FLAGS (\\Seen)`); continue
+        }
+
+        // Procura o boleto: primeiro nos PDFs, depois no texto do e-mail.
+        const pdfs = (email.attachments ?? []).filter((a) => a.mimeType === 'application/pdf' || /\.pdf$/i.test(a.filename ?? ''))
+        let boleto: Boleto | null = null, textoUsado = '', pdfBoleto: (typeof pdfs)[number] | null = null
+        for (const a of pdfs) {
+          const t = await textoPdf(a.content as ArrayBuffer)
+          const b = acharBoleto(t)
+          if (b) { boleto = b; textoUsado = t; pdfBoleto = a; break }
+        }
+        const corpoTxt = `${email.subject ?? ''}\n${email.text ?? (email.html ?? '').replace(/<[^>]+>/g, ' ')}`
+        if (!boleto) { const b = acharBoleto(corpoTxt); if (b) { boleto = b; textoUsado = corpoTxt; pdfBoleto = pdfs[0] ?? null } }
+
+        const pareceBoleto = /boleto|fatura|conta|cobran|vencimento|pagamento/i.test(`${email.subject} ${pdfs.map((p) => p.filename).join(' ')}`)
+        if (!boleto && !(pdfs.length && pareceBoleto)) {
+          resumo.ignorados++; await registrar('ignorado'); await imap.cmd(`UID STORE ${uid} +FLAGS (\\Seen)`); continue
+        }
+
+        const textoTudo = `${textoUsado}\n${corpoTxt}`
+        const ben = acharBeneficiario(textoTudo)
+        const assunto = (email.subject ?? '').replace(/^\s*((fwd?|enc|res|re|tr)\s*:\s*)+/i, '').trim()
+        const descricao = (ben.nome ?? assunto ?? 'Boleto').slice(0, 60) || 'Boleto'
+        const vencimento = boleto?.vencimento ?? acharVencimento(textoTudo)
+        const pix = acharPix(textoTudo)
+        const alertas: string[] = []
+        if (!boleto) alertas.push('Não consegui ler o código do boleto (PDF protegido ou imagem). Confira valor e código.')
+        if (!vencimento) alertas.push('Vencimento não encontrado: confira a data.')
+
+        // Anexa o PDF do boleto.
+        let boleto_path: string | null = null
+        if (pdfBoleto) {
+          const caminho = `${new Date().toISOString().slice(0, 7)}/${crypto.randomUUID()}.pdf`
+          const up = await db.storage.from('anexos').upload(caminho, pdfBoleto.content as ArrayBuffer, { contentType: 'application/pdf' })
+          if (!up.error) boleto_path = caminho
+        }
+
+        // Já existe este boleto?
+        if (boleto) {
+          const dup = await db.from('vencimentos').select('id').eq('linha_digitavel', boleto.linha).is('excluido_em', null).maybeSingle()
+          if (dup.data) { await registrar('duplicado', dup.data.id); await imap.cmd(`UID STORE ${uid} +FLAGS (\\Seen)`); continue }
+        }
+
+        // Categoria pela regra do beneficiário; e tenta casar com uma conta fixa já prevista no mês.
+        const alvo = normalizar(`${descricao} ${assunto}`)
+        const regra = (regras ?? []).filter((r) => r.padrao && alvo.includes(r.padrao)).sort((a, b) => b.padrao.length - a.padrao.length)[0]
+        const venc = vencimento ?? new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10)
+        const ini = new Date(Date.parse(venc) - 7 * 864e5).toISOString().slice(0, 10)
+        const fim = new Date(Date.parse(venc) + 7 * 864e5).toISOString().slice(0, 10)
+        const { data: abertos } = await db.from('vencimentos').select('id,descricao,conta_fixa_id,linha_digitavel')
+          .is('excluido_em', null).eq('status', 'aberta').is('linha_digitavel', null).gte('vencimento', ini).lte('vencimento', fim)
+        const casados = (abertos ?? []).filter((v) => normalizar(v.descricao).split(' ').some((p) => p.length >= 4 && alvo.includes(p)))
+        const alvoVenc = casados.length === 1 ? casados[0] : null
+
+        // Beneficiário diferente do último boleto desta conta = possível golpe.
+        if (ben.doc) {
+          let q = db.from('vencimentos').select('beneficiario_doc').not('beneficiario_doc', 'is', null).is('excluido_em', null).order('vencimento', { ascending: false }).limit(1)
+          q = alvoVenc?.conta_fixa_id ? q.eq('conta_fixa_id', alvoVenc.conta_fixa_id) : q.ilike('descricao', descricao)
+          const { data: ant } = await q
+          if (ant?.[0] && ant[0].beneficiario_doc !== ben.doc) alertas.push('O CNPJ/CPF do beneficiário é diferente do último boleto desta conta. Confira antes de pagar.')
+        }
+
+        const dados = {
+          valor: boleto?.valor ?? null, linha_digitavel: boleto?.linha ?? null, boleto_path,
+          beneficiario: ben.nome, beneficiario_doc: ben.doc, pix_copia_cola: pix, origem: 'email', alerta: alertas.join(' ') || null,
+        }
+        let vencId: string | null = null
+        if (alvoVenc) {
+          const { error } = await db.from('vencimentos').update({ ...dados, ...(vencimento ? { vencimento } : {}) }).eq('id', alvoVenc.id)
+          if (error) throw error
+          vencId = alvoVenc.id
+        } else {
+          const fixa = (fixas ?? []).find((x) => normalizar(x.descricao).split(' ').some((p) => p.length >= 4 && alvo.includes(p)))
+          const { data: novo, error } = await db.from('vencimentos').insert({
+            ...dados, descricao, vencimento: venc, status: 'aberta',
+            categoria_id: regra?.categoria_id ?? fixa?.categoria_id ?? null,
+          }).select('id').single()
+          if (error) throw error
+          vencId = novo.id
+        }
+        resumo.boletos++
+        await registrar(boleto ? 'boleto' : 'boleto_sem_codigo', vencId)
+        await imap.cmd(`UID STORE ${uid} +FLAGS (\\Seen)`)
+        avisos.push({
+          titulo: alertas.some((a) => a.includes('CNPJ')) ? '⚠️ Boleto com beneficiário diferente' : '🧾 Boleto recebido',
+          corpo: `${descricao}${dados.valor ? `, ${brl(dados.valor)}` : ''}${vencimento ? `, vence ${ddmm(vencimento)}` : ''}${alertas.length ? '. Confira em Contas.' : ''}`,
+        })
+      } catch (e) {
+        resumo.falhas++
+        console.error('falha no e-mail', uid, e)   // fica não lido para tentar de novo
+      }
+    }
+    await imap.cmd('LOGOUT').catch(() => {})
+  } catch (e) {
+    console.error('boletos-email', e)
+    imap.fechar()
+    const msg = String(e)
+    return json({ erro: /AUTHENTICATIONFAILED|Invalid credentials/i.test(msg) ? 'login_recusado' : 'falha_imap', ...resumo }, 500)
+  }
+  imap.fechar()
+
+  // Aviso no celular pela função de avisos.
+  if (avisos.length) {
+    const { data: s } = await db.rpc('obter_segredo', { nome: 'cron_secret' })
+    const um = avisos.length === 1
+    await fetch(`${url}/functions/v1/avisos`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'x-cron-secret': s as string },
+      body: JSON.stringify({ acao: 'boleto', titulo: um ? avisos[0].titulo : `🧾 ${avisos.length} boletos recebidos`, corpo: um ? avisos[0].corpo : avisos.map((a) => a.corpo).join(' · ').slice(0, 300), url: '/?aba=contas' }),
+    }).catch((e) => console.error('aviso falhou', e))
+  }
+  return json({ ok: true, ...resumo, pedido_por: quem ? 'membro' : 'agendador' })
+})

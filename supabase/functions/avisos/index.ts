@@ -124,6 +124,15 @@ Deno.serve(async (req) => {
     return json({ enviados: n, falhas })
   }
 
+  // ---------- boleto recebido por e-mail (chamado pela função boletos-email, só com o segredo do agendador)
+  if (acao === 'boleto') {
+    const n = await enviar(todos, {
+      titulo: String(corpo.titulo ?? '🧾 Boleto recebido').slice(0, 80), corpo: String(corpo.corpo ?? '').slice(0, 300),
+      url: String(corpo.url ?? '/?aba=contas').startsWith('/') ? String(corpo.url ?? '/?aba=contas') : '/?aba=contas', tag: 'boleto',
+    }, 'boleto')
+    return json({ enviados: n })
+  }
+
   // ---------- contas a vencer / vencidas sem comprovante
   async function linhasVencimentos(soHoje: boolean) {
     let q = db.from('vencimentos').select('descricao,valor,vencimento').is('excluido_em', null).eq('status', 'aberta')

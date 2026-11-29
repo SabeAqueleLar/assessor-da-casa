@@ -8,6 +8,7 @@ type Fixa = { id: string; descricao: string; valor: number | null; dia_venciment
 export type Venc = {
   id: string; conta_fixa_id: string | null; descricao: string; valor: number | null; vencimento: string; categoria_id: string | null
   status: 'aberta' | 'paga'; linha_digitavel: string | null; boleto_path: string | null; comprovante_path: string | null; pago_em: string | null; lancamento_id: string | null
+  beneficiario?: string | null; pix_copia_cola?: string | null; origem?: string | null; alerta?: string | null
 }
 
 const vazioFixa = { id: '', descricao: '', valor: '', dia: '10', categoria_id: '', forma: 'boleto', conta_id: '' }
@@ -43,7 +44,9 @@ export default function Vencimentos({ base }: { base: Base }) {
   const [formFixa, setFormFixa] = useState<typeof vazioFixa | null>(null)
   const [avulso, setAvulso] = useState<typeof vazioAvulso & { arquivo: File | null } | null>(null)
   const [pagando, setPagando] = useState<{ v: Venc; valor: string; data: string; forma: string; conta_id: string; cartao_id: string; arquivo: File | null } | null>(null)
-  const [editValor, setEditValor] = useState<{ id: string; valor: string; linha: string; arquivo: File | null } | null>(null)
+  const [editValor, setEditValor] = useState<{ id: string; valor: string; linha: string; arquivo: File | null; categoria_id: string; vencimento: string } | null>(null)
+  const [msgEmail, setMsgEmail] = useState('')
+  const [buscando, setBuscando] = useState(false)
   const [mostrarPagas, setMostrarPagas] = useState(false)
   const [erro, setErro] = useState('')
   const [ocupado, setOcupado] = useState(false)
@@ -123,6 +126,7 @@ export default function Vencimentos({ base }: { base: Base }) {
       await supabase.from('vencimentos').update({
         valor: editValor.valor.trim() ? numero(editValor.valor) : null,
         linha_digitavel: editValor.linha.replace(/\D/g, '') || null,
+        categoria_id: editValor.categoria_id || null, vencimento: editValor.vencimento, alerta: null,
         ...(boleto_path ? { boleto_path } : {}),
       }).eq('id', editValor.id)
       setEditValor(null); carregar()
@@ -160,6 +164,16 @@ export default function Vencimentos({ base }: { base: Base }) {
     if (url) window.open(url, '_blank', 'noopener')
   }
 
+  // Lê agora a caixa de e-mail dos boletos (o agendador também faz isso a cada 15 minutos).
+  async function buscarEmails() {
+    setBuscando(true); setMsgEmail('')
+    const { data, error } = await supabase.functions.invoke('boletos-email', { body: {} })
+    setBuscando(false)
+    if (error || data?.erro) { setMsgEmail(data?.erro === 'login_recusado' ? 'O Gmail recusou o acesso: confira a senha de app.' : 'Não consegui ler o e-mail agora.'); return }
+    setMsgEmail(data.boletos ? `${data.boletos} boleto${data.boletos > 1 ? 's' : ''} novo${data.boletos > 1 ? 's' : ''}.` : 'Nenhum boleto novo.')
+    if (data.boletos) carregar()
+  }
+
   async function copiar(linha: string, id: string) {
     try { await navigator.clipboard.writeText(linha); setCopiado(id); setTimeout(() => setCopiado(''), 2000) } catch { /* sem permissão */ }
   }
@@ -178,7 +192,7 @@ export default function Vencimentos({ base }: { base: Base }) {
       <div className="cab"><h2>Vencimentos{pendentes ? <span className="selo">{pendentes}</span> : null}</h2>
         {!avulso && <button className="sec" onClick={() => { setAvulso({ ...vazioAvulso, arquivo: null }); setErro('') }}>+ Avulso</button>}
       </div>
-      <p className="mut sm">Uma conta só vira paga com comprovante anexado.</p>
+      <p className="mut sm">Uma conta só vira paga com comprovante anexado. Boletos encaminhados para urcontas19@gmail.com entram aqui sozinhos. <button className="link" disabled={buscando} onClick={buscarEmails}>{buscando ? 'Lendo e-mails…' : 'Buscar agora'}</button>{msgEmail && <span className="sm"> {msgEmail}</span>}</p>
 
       {avulso && (
         <div className="form bloco">
@@ -201,10 +215,11 @@ export default function Vencimentos({ base }: { base: Base }) {
           return (
             <li key={v.id} className="coluna">
               <div className="linha-item">
-                <div className="item-txt"><strong>{v.descricao}</strong><span className="mut sm">{nomeCat(v.categoria_id)} · vence {fmtData(v.vencimento)} · <span className={s.classe}>{s.rotulo}</span></span></div>
+                <div className="item-txt"><strong>{v.descricao}</strong><span className="mut sm">{v.origem === 'email' ? '📧 ' : ''}{nomeCat(v.categoria_id) || 'sem categoria'} · vence {fmtData(v.vencimento)} · <span className={s.classe}>{s.rotulo}</span></span></div>
                 <span className="valor">{v.valor != null ? brl(v.valor) : '—'}</span>
               </div>
 
+              {v.alerta && v.status === 'aberta' && <p className="erro sm">⚠️ {v.alerta}</p>}
               {pagando?.v.id === v.id ? (
                 <div className="form bloco">
                   <div className="duas">
@@ -223,14 +238,19 @@ export default function Vencimentos({ base }: { base: Base }) {
                 <div className="form bloco">
                   <label>Valor do boleto (R$)<input inputMode="decimal" value={editValor.valor} onChange={(e) => setEditValor({ ...editValor, valor: e.target.value })} /></label>
                   <label>Código de barras<input inputMode="numeric" value={editValor.linha} onChange={(e) => setEditValor({ ...editValor, linha: e.target.value })} /></label>
+                  <div className="duas">
+                    <label>Vencimento<input type="date" value={editValor.vencimento} onChange={(e) => setEditValor({ ...editValor, vencimento: e.target.value })} /></label>
+                    <label>Categoria<select value={editValor.categoria_id} onChange={(e) => setEditValor({ ...editValor, categoria_id: e.target.value })}><option value="">Escolha</option>{despesas.map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}</select></label>
+                  </div>
                   <label>Boleto<input type="file" accept="image/*,application/pdf" onChange={(e) => setEditValor({ ...editValor, arquivo: e.target.files?.[0] ?? null })} /></label>
                   <div className="linha"><button className="pri" disabled={ocupado} onClick={salvarValor}>Salvar</button><button className="sec" onClick={() => setEditValor(null)}>Cancelar</button></div>
                 </div>
               ) : (
                 <div className="linha acoes-item">
                   {v.status === 'aberta' && <button className="link" onClick={() => iniciarPagamento(v)}><strong>Paguei</strong></button>}
-                  {v.status === 'aberta' && <button className="link" onClick={() => setEditValor({ id: v.id, valor: v.valor != null ? String(v.valor).replace('.', ',') : '', linha: v.linha_digitavel ?? '', arquivo: null })}>Valor e boleto</button>}
+                  {v.status === 'aberta' && <button className="link" onClick={() => setEditValor({ id: v.id, valor: v.valor != null ? String(v.valor).replace('.', ',') : '', linha: v.linha_digitavel ?? '', arquivo: null, categoria_id: v.categoria_id ?? '', vencimento: v.vencimento })}>Editar</button>}
                   {v.linha_digitavel && <button className="link" onClick={() => copiar(v.linha_digitavel!, v.id)}>{copiado === v.id ? 'Copiado' : 'Copiar código'}</button>}
+                  {v.pix_copia_cola && v.status === 'aberta' && <button className="link" onClick={() => copiar(v.pix_copia_cola!, v.id + 'pix')}>{copiado === v.id + 'pix' ? 'Copiado' : 'Copiar Pix'}</button>}
                   {v.boleto_path && <button className="link" onClick={() => abrirArquivo(v.boleto_path!)}>Ver boleto</button>}
                   {v.comprovante_path && <button className="link" onClick={() => abrirArquivo(v.comprovante_path!)}>Ver comprovante</button>}
                 </div>
