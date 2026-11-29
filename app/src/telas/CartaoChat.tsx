@@ -19,7 +19,7 @@ export type Rascunho = {
   anexo_path: string | null
   pago?: boolean | null
 }
-export type LancChat = { r: Rascunho; ids: string[]; estado: 'pendente' | 'salvando' | 'salvo' | 'desfeito'; falta?: string | null; autor?: string; aberta?: boolean; venc?: string }
+export type LancChat = { r: Rascunho; ids: string[]; estado: 'pendente' | 'salvando' | 'salvo' | 'desfeito'; falta?: string | null; autor?: string; aberta?: boolean; venc?: string; origem?: number }
 export type Campo = keyof Rascunho
 
 // Chip com lista suspensa nativa (no Android abre a lista do sistema).

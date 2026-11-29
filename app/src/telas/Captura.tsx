@@ -46,9 +46,9 @@ type Botao = { rotulo: string; acao: string }
 // Mensagem salva no banco (tabela chat_mensagens), compartilhada entre os dois. autor nulo = Assessor.
 export type Linha = {
   id: number; autor: string | null; texto: string | null; audio: boolean; anexo_path: string | null; anexo_nome: string | null
-  lanc: LancChat | null; botoes: Botao[] | null; tom: string | null; criado_em: string; excluido_em: string | null; para?: 'assessor' | 'conversa'
+  lanc: LancChat | null; botoes: Botao[] | null; tom: string | null; criado_em: string; excluido_em: string | null; para?: 'assessor' | 'conversa'; ref?: number | null
 }
-type NovaMsg = { de?: 'assessor'; texto?: string | null; tom?: string; botoes?: Botao[]; lanc?: LancChat }
+type NovaMsg = { de?: 'assessor'; texto?: string | null; tom?: string; botoes?: Botao[]; lanc?: LancChat; ref?: number }
 
 // Cache enquanto o app está aberto: trocar de aba não recarrega tudo.
 let cache: Linha[] = []
@@ -162,7 +162,7 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome, meuId }: { ba
     fila.current = tarefa.catch(() => undefined)
     return tarefa
   }
-  const add = (m: NovaMsg) => { setDigitando(false); return inserir({ autor: null, texto: m.texto ?? null, tom: m.tom ?? null, botoes: m.botoes ?? null, lanc: m.lanc ?? null }).catch(() => 0) }
+  const add = (m: NovaMsg) => { setDigitando(false); return inserir({ autor: null, texto: m.texto ?? null, tom: m.tom ?? null, botoes: m.botoes ?? null, lanc: m.lanc ?? null, ...(m.ref ? { ref: m.ref } : {}) }).catch(() => 0) }
   // Atualiza o cartão de lançamento no banco (os dois celulares veem a mudança).
   function sync(id: number) {
     const l = lancRef.current.get(id)
@@ -265,7 +265,8 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome, meuId }: { ba
         setArquivo(new File([blob], nome, { type: blob.type || rArq.headers.get('Content-Type') || '' }))
       }
       for (const k of await cache.keys()) await cache.delete(k)
-      if (txt && !/^https?:\/\/\S+$/.test(txt)) setTexto(txt.slice(0, 500))
+      // Texto que outros apps mandam junto com o arquivo ("Enviado pelo Acrobat… https://…") não é informação do gasto.
+      if (txt && !(rArq && (/https?:\/\//.test(txt) || txt.length > 80)) && !/^https?:\/\/\S+$/.test(txt)) setTexto(txt.slice(0, 500))
       if (rArq || txt) { setModo('assessor'); setEnviarCompartilhado(true) }
     })().catch(() => {})
   }, [])
@@ -344,25 +345,25 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome, meuId }: { ba
     l.falta = falta; sync(msgId)
     if (falta) {
       l.aberta = true; sync(msgId)
-      add({ de: 'assessor', texto: falta === 'valor' ? 'Qual foi o valor?' : falta === 'categoria' ? 'Em qual categoria entra? Toque em "Categoria?" acima ou escreva o nome.' : 'Em qual cartão? Toque em "Qual cartão?" acima.' })
+      add({ ref: msgId, de: 'assessor', texto: falta === 'valor' ? 'Qual foi o valor?' : falta === 'categoria' ? 'Em qual categoria entra? Toque em "Categoria?" acima ou escreva o nome.' : 'Em qual cartão? Toque em "Qual cartão?" acima.' })
       return
     }
     // Conta do mês (água, luz, escola…): pergunta se já foi paga, com opções para tocar.
     if (l.r.tipo === 'despesa' && l.r.origem !== 'cartao' && l.r.pago !== true && contaMensal(l.r.categoria_id)) {
       if (l.r.pago !== undefined) return
       l.r = { ...l.r, pago: null }; sync(msgId)
-      add({ de: 'assessor', texto: `Essa conta de ${nomeCat(l.r.categoria_id)} já foi paga?`, botoes: [{ rotulo: '✅ Já paguei', acao: `pago-sim:${msgId}` }, { rotulo: '⏳ Ainda não', acao: `pago-nao:${msgId}` }] })
+      add({ ref: msgId, de: 'assessor', texto: `Essa conta de ${nomeCat(l.r.categoria_id)} já foi paga?`, botoes: [{ rotulo: '✅ Já paguei', acao: `pago-sim:${msgId}` }, { rotulo: '⏳ Ainda não', acao: `pago-nao:${msgId}` }] })
       return
     }
     if (!ignorarDuplicado) {
       const dup = await duplicado(l.r)
-      if (dup) { add({ de: 'assessor', texto: dup, botoes: [{ rotulo: 'Lançar mesmo assim', acao: `dup-sim:${msgId}` }, { rotulo: 'Não lançar', acao: `dup-nao:${msgId}` }] }); return }
+      if (dup) { add({ ref: msgId, de: 'assessor', texto: dup, botoes: [{ rotulo: 'Lançar mesmo assim', acao: `dup-sim:${msgId}` }, { rotulo: 'Não lançar', acao: `dup-nao:${msgId}` }] }); return }
     }
     l.estado = 'salvando'; sync(msgId)
     const { data, error } = await supabase.from('lancamentos').insert(linhasDe(l.r)).select('id')
-    if (error) { l.estado = 'pendente'; sync(msgId); add({ de: 'assessor', texto: 'Não consegui salvar. Verifique a conexão e toque em qualquer informação para tentar de novo.', tom: 'erro' }); return }
+    if (error) { l.estado = 'pendente'; sync(msgId); add({ ref: msgId, de: 'assessor', texto: 'Não consegui salvar. Verifique a conexão e toque em qualquer informação para tentar de novo.', tom: 'erro' }); return }
     l.ids = (data ?? []).map((x: { id: string }) => x.id); l.estado = 'salvo'; l.falta = null; sync(msgId)
-    if (l.r.duvida) add({ de: 'assessor', texto: `Lancei em ${nomeCat(l.r.categoria_id)}, mas fiquei na dúvida. Se não for, toque na categoria para trocar.` })
+    if (l.r.duvida) add({ ref: msgId, de: 'assessor', texto: `Lancei em ${nomeCat(l.r.categoria_id)}, mas fiquei na dúvida. Se não for, toque na categoria para trocar.` })
     onSalvo()
   }
 
@@ -389,7 +390,7 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome, meuId }: { ba
     }
     opcoes.add(l.r.data)
     const lista = [...opcoes].sort()
-    add({ de: 'assessor', texto: 'Qual é (ou era) o vencimento?', botoes: [...lista.map((d) => ({ rotulo: d < hoje() ? `Venceu ${fmtData(d)}` : `Vence ${fmtData(d)}`, acao: `venc:${msgId}:${d}` }))] })
+    add({ ref: msgId, de: 'assessor', texto: 'Qual é (ou era) o vencimento?', botoes: [...lista.map((d) => ({ rotulo: d < hoje() ? `Venceu ${fmtData(d)}` : `Vence ${fmtData(d)}`, acao: `venc:${msgId}:${d}` }))] })
   }
 
   async function anotarEmAberto(msgId: number, vencimento: string) {
@@ -397,9 +398,9 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome, meuId }: { ba
     if (!l || l.estado !== 'pendente') return
     l.estado = 'salvando'; l.r = { ...l.r, data: vencimento, pago: false }; sync(msgId)
     const { data, error } = await supabase.from('vencimentos').insert({ descricao: l.r.descricao, valor: l.r.valor, vencimento, categoria_id: l.r.categoria_id, boleto_path: l.r.anexo_path, status: 'aberta' }).select('id').single()
-    if (error || !data) { l.estado = 'pendente'; sync(msgId); add({ de: 'assessor', texto: 'Não consegui anotar agora. Tente de novo.', tom: 'erro' }); return }
+    if (error || !data) { l.estado = 'pendente'; sync(msgId); add({ ref: msgId, de: 'assessor', texto: 'Não consegui anotar agora. Tente de novo.', tom: 'erro' }); return }
     l.venc = data.id; l.estado = 'salvo'; l.falta = null; sync(msgId)
-    add({ de: 'assessor', texto: vencimento < hoje()
+    add({ ref: msgId, de: 'assessor', texto: vencimento < hoje()
       ? `Anotei ${l.r.descricao} em aberto, atrasada desde ${fmtData(vencimento)}. Ela fica nos pagamentos de cada mês até ser paga, e entra no orçamento do mês em que for paga.`
       : `Anotei ${l.r.descricao} em aberto, vence ${fmtData(vencimento)}.`, tom: 'ok' })
     onSalvo()
@@ -420,8 +421,8 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome, meuId }: { ba
     return { tipo, valor, descricao: lugar ? lugar.charAt(0).toUpperCase() + lugar.slice(1) : 'Comprovante', estabelecimento: lugar || null, data, categoria: cat?.nome ?? null, origem, duvida: false }
   }
 
-  async function iniciarLanc(r: SugestaoIa, anexo_path: string | null, texto = '') {
-    const l: LancChat = { r: rascunhoDe(r, anexo_path), ids: [], estado: 'pendente', autor: meuId }
+  async function iniciarLanc(r: SugestaoIa, anexo_path: string | null, texto = '', origem?: number) {
+    const l: LancChat = { r: rascunhoDe(r, anexo_path), ids: [], estado: 'pendente', autor: meuId, ...(origem ? { origem } : {}) }
     // "Paguei a água": já sabemos que foi paga, não pergunta.
     if (/\b(paguei|pago|paga|quitei|quitado)\b/.test(normalizar(texto))) l.r.pago = true
     const id = await add({ lanc: l })
@@ -467,8 +468,8 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome, meuId }: { ba
     // Conta anotada em aberto: a mudança vai para a conta.
     if (l.venc) {
       const { error } = await supabase.from('vencimentos').update({ descricao: r.descricao, valor: r.valor, categoria_id: r.categoria_id, vencimento: r.data }).eq('id', l.venc)
-      if (error) { l.r = antes; sync(msgId); add({ de: 'assessor', texto: 'Não consegui alterar. Tente de novo.', tom: 'erro' }); return }
-      add({ de: 'assessor', texto: `Alterado: ${campo === 'data' ? 'vencimento' : ROTULOS[campo]} para ${textoCampo(r, campo)}.`, tom: 'ok' })
+      if (error) { l.r = antes; sync(msgId); add({ ref: msgId, de: 'assessor', texto: 'Não consegui alterar. Tente de novo.', tom: 'erro' }); return }
+      add({ ref: msgId, de: 'assessor', texto: `Alterado: ${campo === 'data' ? 'vencimento' : ROTULOS[campo]} para ${textoCampo(r, campo)}.`, tom: 'ok' })
       onSalvo(); return
     }
     // Já lançado: grava a mudança.
@@ -488,20 +489,22 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome, meuId }: { ba
       if (ok) l.ids = (data ?? []).map((x: { id: string }) => x.id)
     }
     l.estado = 'salvo'; sync(msgId)
-    if (!ok) { l.r = antes; sync(msgId); add({ de: 'assessor', texto: 'Não consegui alterar. Tente de novo.', tom: 'erro' }); return }
-    add({ de: 'assessor', texto: `Alterado: ${ROTULOS[campo]} para ${textoCampo(r, campo)}.`, tom: 'ok' })
+    if (!ok) { l.r = antes; sync(msgId); add({ ref: msgId, de: 'assessor', texto: 'Não consegui alterar. Tente de novo.', tom: 'erro' }); return }
+    add({ ref: msgId, de: 'assessor', texto: `Alterado: ${ROTULOS[campo]} para ${textoCampo(r, campo)}.`, tom: 'ok' })
     onSalvo()
     // Trocou a categoria: oferece regra para o mesmo lugar.
     if (campo === 'categoria_id' && r.categoria_id) {
       const padrao = normalizar(r.estab || r.descricao)
       const existe = base.regras.find((x) => x.padrao === padrao)
       if (padrao.length >= 3 && existe?.categoria_id !== r.categoria_id) {
-        add({ de: 'assessor', texto: `Sempre colocar ${padrao} em ${nomeCat(r.categoria_id)}?`, botoes: [{ rotulo: 'Sim, sempre', acao: `regra-sim:${msgId}` }, { rotulo: 'Só desta vez', acao: `regra-nao:${msgId}` }] })
+        add({ ref: msgId, de: 'assessor', texto: `Sempre colocar ${padrao} em ${nomeCat(r.categoria_id)}?`, botoes: [{ rotulo: 'Sim, sempre', acao: `regra-sim:${msgId}` }, { rotulo: 'Só desta vez', acao: `regra-nao:${msgId}` }] })
       }
     }
   }
 
   // Lixeirinha: apaga o que o Assessor entendeu (lançado ou ainda incompleto) para mandar de novo.
+  // Apagar o cartão: o lançamento vai para a Lixeira e o cartão some do chat, junto com as perguntas
+  // do Assessor sobre ele e a mensagem que o originou.
   async function desfazer(msgId: number) {
     const l = lancRef.current.get(msgId)
     if (!l || (l.estado !== 'salvo' && l.estado !== 'pendente')) return
@@ -510,13 +513,19 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome, meuId }: { ba
       const { error } = l.venc
         ? await supabase.from('vencimentos').update({ excluido_em: new Date().toISOString() }).eq('id', l.venc)
         : await supabase.from('lancamentos').update({ excluido_em: new Date().toISOString() }).in('id', l.ids)
-      if (error) { add({ de: 'assessor', texto: 'Não consegui apagar agora. Tente de novo.', tom: 'erro' }); return }
+      if (error) { add({ ref: msgId, de: 'assessor', texto: 'Não consegui apagar agora. Tente de novo.', tom: 'erro' }); return }
     }
-    l.aberta = false
-    l.estado = 'desfeito'; l.falta = null; sync(msgId)
-    for (const m of linhas) if (m.botoes?.some((b) => b.acao.endsWith(`:${msgId}`))) tirarBotoes(m.id)
-    add({ de: 'assessor', texto: estavaSalvo ? 'Apagado (fica na Lixeira, se precisar). Pode mandar de novo.' : 'Apagado. Pode mandar de novo.' })
+    l.aberta = false; l.estado = 'desfeito'; l.falta = null
+    await sumirCartao(msgId)
     if (estavaSalvo) onSalvo()
+  }
+  async function sumirCartao(msgId: number) {
+    const l = lancRef.current.get(msgId)
+    const quando = new Date().toISOString()
+    const ids = linhas.filter((m) => m.id === msgId || m.ref === msgId || (l?.origem && m.id === l.origem && m.autor === meuId)).map((m) => m.id)
+    aplicar(linhas.filter((m) => ids.includes(m.id)).map((m) => ({ ...m, excluido_em: quando })))
+    await supabase.from('chat_mensagens').update({ excluido_em: quando }).or(`id.eq.${msgId},ref.eq.${msgId}`)
+    if (l?.origem) await supabase.from('chat_mensagens').update({ excluido_em: quando }).eq('id', l.origem).eq('autor', meuId)
   }
 
   async function clicarBotao(m: Linha, b: Botao) {
@@ -527,15 +536,15 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome, meuId }: { ba
     else if (acao === 'pago-nao') await perguntarVencimento(msgId)
     else if (acao === 'venc') await anotarEmAberto(msgId, b.acao.split(':')[2])
     else if (acao === 'dup-sim') await avancar(msgId, true)
-    else if (acao === 'dup-nao') { const l = lancRef.current.get(msgId); if (l) { l.estado = 'desfeito'; sync(msgId) } add({ de: 'assessor', texto: 'Ok, não lancei.' }) }
+    else if (acao === 'dup-nao') { const l = lancRef.current.get(msgId); if (l) l.estado = 'desfeito'; await sumirCartao(msgId) }
     else if (acao === 'regra-sim') {
       const l = lancRef.current.get(msgId)
       if (!l?.r.categoria_id) return
       const { error } = await supabase.from('regras').upsert({ padrao: normalizar(l.r.estab || l.r.descricao), tipo_match: 'contem', categoria_id: l.r.categoria_id, excluido_em: null }, { onConflict: 'padrao,tipo_match' })
-      add({ de: 'assessor', texto: error ? 'Não consegui criar a regra agora.' : 'Combinado: os próximos desse lugar já entram nessa categoria.', tom: error ? 'erro' : 'ok' })
+      add({ ref: msgId, de: 'assessor', texto: error ? 'Não consegui criar a regra agora.' : 'Combinado: os próximos desse lugar já entram nessa categoria.', tom: error ? 'erro' : 'ok' })
       if (!error) onSalvo()
     }
-    else if (acao === 'regra-nao') add({ de: 'assessor', texto: 'Ok, só desta vez.' })
+    else if (acao === 'regra-nao') add({ ref: msgId, de: 'assessor', texto: 'Ok, só desta vez.' })
   }
 
   // ---------- perguntas simples, respondidas com os dados do app (sem IA)
@@ -633,7 +642,7 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome, meuId }: { ba
     const conversa = modo === 'conversa' || (!arq && !resposta && !/\d/.test(msg) && !ehPergunta(msg))
     let anexo_path: string | null = null
     if (arq) { try { anexo_path = await enviarAnexo(arq) } catch { /* segue sem guardar o anexo */ } }
-    await inserir({ autor: meuId, texto: msg || null, audio, anexo_path, anexo_nome: arq ? (holerite ? 'Holerite · ' : '') + arq.name : null, para: conversa ? 'conversa' : 'assessor' }).catch(() => 0)
+    const origem = await inserir({ autor: meuId, texto: msg || null, audio, anexo_path, anexo_nome: arq ? (holerite ? 'Holerite · ' : '') + arq.name : null, para: conversa ? 'conversa' : 'assessor' }).catch(() => 0)
     if (conversa) return
     if (p && resposta) { await mudarCampo(p.msgId, resposta.campo, resposta.valor); return }
     if (p) { const ant = lancRef.current.get(p.msgId); if (ant) { ant.aberta = false; sync(p.msgId) } }
@@ -645,7 +654,7 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome, meuId }: { ba
         await abrirHolerite(arq, null, null, 'Informe o valor líquido e confira.'); return
       }
       // Sem IA: entende o básico da mensagem no próprio celular e pergunta o resto no chat.
-      await iniciarLanc(interpretarLocal(msg), anexo_path, msg)
+      await iniciarLanc(interpretarLocal(msg), anexo_path, msg, origem || undefined)
       return
     }
     setLendo(true)
@@ -660,7 +669,7 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome, meuId }: { ba
       return
     }
     ultimaSugestao.current = r
-    if (r && r.tipo !== 'transferencia') { await iniciarLanc(r, anexo_path, msg); return }
+    if (r && r.tipo !== 'transferencia') { await iniciarLanc(r, anexo_path, msg, origem || undefined); return }
     if (r) {
       const partes = [r.descricao || r.estabelecimento, r.valor != null ? brl(r.valor) : null, r.categoria].filter(Boolean)
       add({ de: 'assessor', texto: `Entendi: ${partes.join(' · ')}. Confira antes de salvar.` })
@@ -747,11 +756,11 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome, meuId }: { ba
           {!iaAtiva && <span className="mut sm"> Enquanto a IA está desligada, entendo valor, lugar e forma de pagamento do texto e pergunto o resto.</span>}
         </div>
         {temMais && <button type="button" className="link carregar-mais" onClick={carregarAnteriores}>Carregar mensagens anteriores</button>}
-        {linhas.map((m, i) => {
+        {linhas.filter((m) => m.lanc?.estado !== 'desfeito').map((m, i, lista) => {
           const de = m.autor === null ? 'assessor' : m.autor === meuId ? 'eu' : 'outro'
-          const dia = m.criado_em.slice(0, 10), diaAnt = linhas[i - 1]?.criado_em.slice(0, 10)
+          const dia = m.criado_em.slice(0, 10), diaAnt = lista[i - 1]?.criado_em.slice(0, 10)
           const nome = base.membros.find((x) => x.user_id === m.autor)?.nome ?? ''
-          const anteriorMesmoAutor = linhas[i - 1] && linhas[i - 1].autor === m.autor && diaAnt === dia
+          const anteriorMesmoAutor = lista[i - 1] && lista[i - 1].autor === m.autor && diaAnt === dia
           const l = m.lanc ? (lancRef.current.get(m.id) ?? m.lanc) : null
           return (
             <div key={m.id} className="msg-bloco">
