@@ -10,7 +10,8 @@ type Versao = 'principal' | 'alternativa' | 'personalizada'
 
 const MESES = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro']
 
-type Gasto = { categoria_id: string | null; valor: number; data: string; vencimento_id?: string | null }
+// mes_orcamento: mês em que a despesa conta (conta paga adiantada conta no mês do vencimento).
+type Gasto = { categoria_id: string | null; valor: number; data: string; mes_orcamento: string; vencimento_id?: string | null }
 type Receita = { id: string; descricao: string; pessoa: string; valor: number; dia: number | null }
 
 // Semáforo da especificação: verde até 90% da meta, amarelo até 100%, vermelho acima.
@@ -88,12 +89,12 @@ export default function Orcamento({ base, recarregarBase, irPara }: { base: Base
     const ini3 = new Date(y, m - 4, 1)
     const iniAnt = `${ini3.getFullYear()}-${String(ini3.getMonth() + 1).padStart(2, '0')}-01`
     const [g, r, c, a, v, aj] = await Promise.all([
-      supabase.from('lancamentos').select('categoria_id,valor,data,vencimento_id').is('excluido_em', null).eq('tipo', 'despesa')
-        .or('reembolso.is.null,reembolso.neq.reembolsado').gte('data', `${mes}-01`).lte('data', `${mes}-${fim}`),
+      supabase.from('lancamentos').select('categoria_id,valor,data,mes_orcamento,vencimento_id').is('excluido_em', null).eq('tipo', 'despesa')
+        .or('reembolso.is.null,reembolso.neq.reembolsado').eq('mes_orcamento', `${mes}-01`),
       supabase.from('receitas_previstas').select('id,descricao,pessoa,valor,dia').is('excluido_em', null).eq('tipo', 'regular').eq('ativo', true),
       supabase.from('config').select('valor').eq('chave', 'orcamento_versao').maybeSingle(),
-      supabase.from('lancamentos').select('categoria_id,valor,data,vencimento_id').is('excluido_em', null).eq('tipo', 'despesa')
-        .or('reembolso.is.null,reembolso.neq.reembolsado').gte('data', iniAnt).lt('data', `${mes}-01`),
+      supabase.from('lancamentos').select('categoria_id,valor,data,mes_orcamento,vencimento_id').is('excluido_em', null).eq('tipo', 'despesa')
+        .or('reembolso.is.null,reembolso.neq.reembolsado').gte('mes_orcamento', iniAnt).lt('mes_orcamento', `${mes}-01`),
       // Contas atrasadas de meses anteriores entram na projeção do mês atual (contam no mês em que forem pagas).
       supabase.from('vencimentos').select('categoria_id,valor').is('excluido_em', null).eq('status', 'aberta').gte('vencimento', mes === hoje().slice(0, 7) ? '1900-01-01' : `${mes}-01`).lte('vencimento', `${mes}-${fim}`),
       supabase.from('orcamento_ajustes').select('grupo_id,delta').is('excluido_em', null).eq('competencia', mes),
@@ -129,7 +130,7 @@ export default function Orcamento({ base, recarregarBase, irPara }: { base: Base
 
   // Média mensal do gasto do dia a dia (sem contas fixas) por categoria, nos meses anteriores com lançamento.
   const mediaVar = useMemo(() => {
-    const meses = new Set(anteriores.map((g) => g.data.slice(0, 7)))
+    const meses = new Set(anteriores.map((g) => g.mes_orcamento.slice(0, 7)))
     const soma: Record<string, number> = {}
     for (const g of anteriores) { if (g.vencimento_id) continue; const k = g.categoria_id ?? 'sem'; soma[k] = (soma[k] ?? 0) + Number(g.valor) }
     const n = meses.size || 1
@@ -141,7 +142,7 @@ export default function Orcamento({ base, recarregarBase, irPara }: { base: Base
   const hist = useMemo(() => {
     const porMes: Record<string, Record<string, number>> = {}
     for (const g of anteriores) {
-      const k = g.data.slice(0, 7)
+      const k = g.mes_orcamento.slice(0, 7)
       porMes[k] ??= {}
       const c = g.categoria_id ?? 'sem'
       porMes[k][c] = (porMes[k][c] ?? 0) + Number(g.valor)

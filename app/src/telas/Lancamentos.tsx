@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { supabase, brl } from '../lib/supabase'
 import type { Base, Lancamento } from '../lib/dados'
 import { fmtData, fmtDataHora, hoje, linkAnexo, normalizar } from '../lib/dados'
+
+const MESES_NOME = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro']
 import FormLancamento from './FormLancamento'
 
 const MESES = ['janeiro','fevereiro','março','abril','maio','junho','julho','agosto','setembro','outubro','novembro','dezembro']
@@ -30,10 +32,8 @@ export default function Lancamentos({ base, iaAtiva, recarregarBase }: { base: B
 
   const carregar = useCallback(async () => {
     setCarregando(true)
-    const [y, m] = mes.split('-').map(Number)
-    const fim = new Date(y, m, 0).getDate()
     const [l, p] = await Promise.all([
-      supabase.from('lancamentos').select('*').is('excluido_em', null).gte('data', `${mes}-01`).lte('data', `${mes}-${fim}`).order('data', { ascending: false }).order('criado_em', { ascending: false }),
+      supabase.from('lancamentos').select('*').is('excluido_em', null).eq('mes_orcamento', `${mes}-01`).order('data', { ascending: false }).order('criado_em', { ascending: false }),
       supabase.from('lancamentos').select('*').is('excluido_em', null).neq('status_categoria', 'confirmada').order('data', { ascending: false }).limit(50),
     ])
     setLista((l.data ?? []) as Lancamento[])
@@ -202,7 +202,7 @@ export default function Lancamentos({ base, iaAtiva, recarregarBase }: { base: B
                 <div className="item-txt">
                   <strong>{l.descricao}</strong>
                   <span className="mut sm">
-                    {fmtData(l.data)} · {l.tipo === 'transferencia' ? 'Transferência' : nomeCat(l.categoria_id)}
+                    {l.competencia ? `Conta de ${MESES_NOME[Number(l.competencia.slice(5, 7)) - 1]}, paga em ${fmtData(l.data)}` : fmtData(l.data)} · {l.tipo === 'transferencia' ? 'Transferência' : nomeCat(l.categoria_id)}
                     {l.cartao_id ? ` · 💳 ${base.cartoes.find((c) => c.id === l.cartao_id)?.apelido ?? 'Cartão'}` : l.origem ? ` · ${l.origem}` : ''}
                     {' · '}{quem(l.criado_por)}
                     {l.status_categoria !== 'confirmada' ? ' · a confirmar' : ''}

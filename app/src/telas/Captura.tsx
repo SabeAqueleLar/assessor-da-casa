@@ -611,7 +611,9 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome, meuId }: { ba
     if (/gast|paguei|pagamos|quanto foi|quanto deu|despesa/.test(t)) {
       const p = periodo(t)
       const alvo = t.replace(/\b(quanto|quanta|qual|o|a|os|as|que|nos|nós|eu|gastamos|gastei|gastou|gasto|gastos|gastaram|paguei|pagamos|foi|deu|de|do|da|no|na|em|com|esse|este|essa|esta|nesse|neste|mes|passado|ultimo|semana|hoje|ontem|ano|total|despesa|despesas|ate|agora)\b/g, ' ').replace(/\s+/g, ' ').trim()
-      let q = supabase.from('lancamentos').select('valor,categoria_id,descricao,estabelecimento,reembolso').is('excluido_em', null).eq('tipo', 'despesa').gte('data', p.ini).lte('data', p.fim)
+      let q = supabase.from('lancamentos').select('valor,categoria_id,descricao,estabelecimento,reembolso').is('excluido_em', null).eq('tipo', 'despesa')
+      // Mês inteiro: usa o mês do orçamento (conta paga adiantada conta no mês do vencimento). Outros períodos: pela data.
+      q = p.ini.endsWith('-01') && p.ini.slice(0, 7) === p.fim.slice(0, 7) ? q.eq('mes_orcamento', p.ini) : q.gte('data', p.ini).lte('data', p.fim)
       const cat = alvo ? base.categorias.find((c) => c.tipo === 'despesa' && (normalizar(c.nome) === alvo || normalizar(c.nome).includes(alvo) || alvo.includes(normalizar(c.nome)))) : undefined
       const grupo = alvo && !cat ? base.grupos.find((g) => normalizar(g.nome).includes(alvo) || alvo.includes(normalizar(g.nome))) : undefined
       if (cat) q = q.eq('categoria_id', cat.id)
