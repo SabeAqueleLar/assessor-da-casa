@@ -187,6 +187,18 @@ export function pistasDoAssunto(assunto: string | null) {
   const m = a.match(/\b(0?[1-9]|1[0-2])\s*\/\s*(20\d{2})\b/)
   return { competencia: m ? `${m[2]}-${m[1].padStart(2, '0')}` : null, adiantamento: /\badto\b|adiantamento|quinzena/i.test(a) }
 }
+// Dia do salário que este holerite paga: pela data do crédito; sem ela, adiantamento = 15, senão último dia (31).
+export function diaDoSalario(dataPagamento: string | null | undefined, adiantamento: boolean) {
+  const d = dataPagamento ? Number(dataPagamento.slice(8, 10)) : adiantamento ? 15 : 31
+  return d >= 25 ? 31 : d >= 10 && d <= 20 ? 15 : d
+}
+// Salário cadastrado que bate com o dia (até 5 dias de diferença) e com a pessoa; sem isso, melhor criar o salário certo.
+export function salarioCompativel(lista: ReceitaH[], dia: number, pessoa?: string | null, preferido?: string | null) {
+  const ok = (x: ReceitaH) => x.tipo === 'regular' && (!pessoa || x.pessoa === pessoa) && Math.abs((x.dia ?? 31) - dia) <= 5
+  const pref = lista.find((x) => x.id === preferido)
+  if (pref && ok(pref)) return pref
+  return lista.filter(ok).sort((a, b) => Math.abs((a.dia ?? 31) - dia) - Math.abs((b.dia ?? 31) - dia))[0]
+}
 export const marcarHolerite = async (id: string, status: 'confirmado' | 'descartado') => { await supabase.from('holerites_recebidos').update({ status }).eq('id', id) }
 
 // Holerites encaminhados para o e-mail de contas que ainda não foram conferidos.
@@ -209,16 +221,16 @@ export function HoleritesRecebidos({ receitas, base, onMudou }: { receitas: Rece
         {lista.map((h) => {
           const pistas = pistasDoAssunto(h.assunto)
           const comp = h.competencia ?? pistas.competencia
-          const diaEsperado = pistas.adiantamento ? 15 : 31
-          const sugerida = h.receita_prevista_id
-            ?? regulares.filter((x) => !h.pessoa || x.pessoa === h.pessoa).sort((x, y) => Math.abs((x.dia ?? 31) - diaEsperado) - Math.abs((y.dia ?? 31) - diaEsperado))[0]?.id
+          const adto = pistas.adiantamento || (h.itens ?? []).some((i) => i.tipo === 'provento' && /adiant|quinzen/i.test(i.descricao))
+          const diaEsperado = diaDoSalario(h.data_pagamento, adto)
+          const sugerida = salarioCompativel(regulares, diaEsperado, h.pessoa, h.receita_prevista_id)?.id
           const rid = escolha[h.id] ?? sugerida ?? ''
           const r = regulares.find((x) => x.id === rid)
           return (
             <li key={h.id} className="coluna">
               <div className="linha-item">
                 <div className="item-txt">
-                  <strong>Holerite{comp ? ` ${fmtComp(comp)}` : ''}{pistas.adiantamento ? ' · adiantamento' : ''}{h.pessoa ? ` · ${h.pessoa}` : ''}</strong>
+                  <strong>Holerite{comp ? ` ${fmtComp(comp)}` : ''}{adto ? ' · adiantamento' : ''}{h.pessoa ? ` · ${h.pessoa}` : ''}</strong>
                   <span className="mut sm">{h.assunto ?? 'Recebido por e-mail'}</span>
                 </div>
                 <span className="valor pos">{h.valor_liquido != null ? brl(h.valor_liquido) : '—'}</span>
@@ -255,7 +267,7 @@ export function HoleritesRecebidos({ receitas, base, onMudou }: { receitas: Rece
 }
 
 // Sem salário cadastrado: cria a receita recorrente a partir do próprio holerite e segue para a conferência.
-function NovoSalario({ pessoa, dia, valor, membros, onCriado }: { pessoa: string | null; dia: number; valor: number | null; membros: string[]; onCriado: (id: string) => void }) {
+export function NovoSalario({ pessoa, dia, valor, membros, onCriado }: { pessoa: string | null; dia: number; valor: number | null; membros: string[]; onCriado: (id: string) => void }) {
   const [f, setF] = useState({ pessoa: pessoa ?? membros[0] ?? '', dia: String(dia), valor: valor != null ? String(valor).replace('.', ',') : '' })
   const [erro, setErro] = useState('')
   const [ocupado, setOcupado] = useState(false)

@@ -194,6 +194,9 @@ export const pareceHolerite = (t: string) => /holerite|contra-?cheque|demonstrat
 const numBr = (t: string) => Number(t.replace(/\./g, '').replace(',', '.'))
 // Valor líquido: procura "líquido" perto de um valor; fica com o último (o total costuma vir no fim).
 export function acharLiquido(t: string): number | null {
+  // Totais em colunas (ADP): "TOTAIS 6.372,99 4.031,15 2.341,84" = vencimentos, descontos, líquido.
+  const tot = t.match(/\btotais\s+(\d{1,3}(?:\.\d{3})*,\d{2})\s+(\d{1,3}(?:\.\d{3})*,\d{2})\s+(\d{1,3}(?:\.\d{3})*,\d{2})/i)
+  if (tot) return numBr(tot[3])
   const VAL = '(\\d{1,3}(?:\\.\\d{3})*,\\d{2})'
   // Valor depois do rótulo ("Líquido a receber: 2.356,40")...
   const depois = [...t.matchAll(new RegExp(`l[ií]quido(?:\\s+a\\s+receber|\\s+a\\s+pagar|\\s+do\\s+m[eê]s)?[^\\d\\n]{0,40}(?:\\n[^\\d\\n]{0,40})?${VAL}`, 'gi'))]
@@ -213,7 +216,10 @@ export function acharCompetencia(t: string): string | null {
 // Data do crédito: "Data de pagamento", "Data do crédito", "Pago em".
 export function acharDataPagamento(t: string): string | null {
   const m = t.match(/(?:data\s+(?:de|do)\s+(?:pagamento|cr[eé]dito)|pago\s+em|cr[eé]dito\s+em)[^\d\n]{0,15}(\d{2})\/(\d{2})\/(\d{4})/i)
-  return m ? `${m[3]}-${m[2]}-${m[1]}` : null
+  if (m) return `${m[3]}-${m[2]}-${m[1]}`
+  // Rótulo num bloco e a data mais abaixo (ex.: ADP: "DATA DE PAGAMENTO ... 13/11/2026").
+  const l = t.match(/data\s+(?:de|do)\s+(?:pagamento|cr[eé]dito)[\s\S]{0,300}?\b(\d{2})\/(\d{2})\/(\d{4})\b/i)
+  return l ? `${l[3]}-${l[2]}-${l[1]}` : null
 }
 
 Deno.serve(async (req) => {
@@ -306,14 +312,12 @@ Deno.serve(async (req) => {
         // Holerite: nunca vira conta a pagar. Fica pendente para alguém conferir no app.
         if (pareceHolerite(`${email.subject ?? ''} ${pdfs.map((p) => p.filename).join(' ')}`)) {
           const remetente = membroRemetente(email.headers, de, permitidos) ?? de
-          let texto = ''
-          let pdf: (typeof pdfs)[number] | null = null
-          for (const a of pdfs) { const t = await textoPdf(a.content as ArrayBuffer, senhasPdf); if (t.trim()) { texto = t; pdf = a; break } }
-          pdf ??= pdfs[0] ?? null
+          // Cada PDF anexado é um holerite (ex.: adiantamento e pagamento no mesmo e-mail).
+          const docs: { buf: ArrayBuffer | null; texto: string; viaLink: boolean }[] = []
+          for (const a of pdfs) docs.push({ buf: a.content as ArrayBuffer, texto: await textoPdf(a.content as ArrayBuffer, senhasPdf), viaLink: false })
           // Sem PDF anexado: o aviso do portal costuma trazer um link para o documento.
           // Tenta baixar (só HTTPS, só arquivo que comece como PDF, até 10 MB). Se o portal pedir login, não baixa nada.
-          let pdfLink: ArrayBuffer | null = null
-          if (!pdf) {
+          if (!docs.length) {
             const desembrulhar = (u: string) => {
               try { const x = new URL(u); if (/safelinks\.protection\.outlook\.com$/i.test(x.hostname)) return x.searchParams.get('url') ?? u; return u } catch { return u }
             }
@@ -329,60 +333,66 @@ Deno.serve(async (req) => {
                 const buf = await r.arrayBuffer()
                 const ehPdf = buf.byteLength > 5 && td.decode(new Uint8Array(buf.slice(0, 5))) === '%PDF-'
                 console.log('holerite link', new URL(link).host, r.status, (r.headers.get('content-type') ?? '').slice(0, 40), buf.byteLength, ehPdf)
-                if (r.ok && ehPdf && buf.byteLength < 10_000_000) { pdfLink = buf; break }
+                if (r.ok && ehPdf && buf.byteLength < 10_000_000) { docs.push({ buf, texto: await textoPdf(buf, senhasPdf), viaLink: true }); break }
               } catch (e) { console.log('holerite link falhou', String(e).slice(0, 160)) }
             }
-            if (pdfLink) texto = await textoPdf(pdfLink, senhasPdf)
-            else console.log('holerite sem PDF baixável; links testados:', links.slice(0, 6).map((u) => { try { return new URL(u).host } catch { return '?' } }).join(', '))
+            if (!docs.length) console.log('holerite sem PDF baixável; links testados:', links.slice(0, 6).map((u) => { try { return new URL(u).host } catch { return '?' } }).join(', '))
           }
+          if (!docs.length) docs.push({ buf: null, texto: '', viaLink: false })   // só o aviso: registra para completar à mão
           const corpo = `${email.subject ?? ''}\n${email.text ?? ''}`
-          const tudo = `${texto}\n${corpo}`
-          // Pessoa: quem encaminhou; se não der, o nome que aparece no holerite.
-          let pessoa = pessoaDoEmail.get(remetente.toLowerCase()) ?? pessoaDoEmail.get(de) ?? null
-          if (!pessoa) pessoa = (mb ?? []).map((x: { nome: string }) => x.nome).find((n: string) => normalizar(tudo).includes(normalizar(n))) ?? null
-          // Linhas do holerite: o que é padrão CLT e o que é variável (hora extra, coparticipação...).
-          const bufPdf = (pdf?.content as ArrayBuffer | undefined) ?? pdfLink
-          let detalhe = bufPdf ? await detalharHolerite(bufPdf, senhasPdf) : null
-          detalhe ??= peloTexto(tudo)
-          const valor_liquido = acharLiquido(tudo) ?? (detalhe?.confere && detalhe.total_proventos != null && detalhe.total_descontos != null
-            ? Math.round((detalhe.total_proventos - detalhe.total_descontos) * 100) / 100 : null)
-          console.log('holerite linhas', detalhe?.itens.length ?? 0, 'confere', detalhe?.confere ?? false)
-          const competencia = acharCompetencia(tudo) ?? (() => { const m = (email.subject ?? '').match(/\b(0?[1-9]|1[0-2])\s*\/\s*(20\d{2})\b/); return m ? `${m[2]}-${m[1].padStart(2, '0')}` : null })()
-          const data_pagamento = acharDataPagamento(tudo)
-          // Salário certo: da pessoa, pelo dia do crédito (ou "adiantamento" = dia 15).
-          let receita_prevista_id: string | null = null
-          if (pessoa) {
-            const { data: rs } = await db.from('receitas_previstas').select('id,dia').is('excluido_em', null).eq('tipo', 'regular').eq('ativo', true).eq('pessoa', pessoa)
-            if (rs?.length) {
-              const dia = data_pagamento ? Number(data_pagamento.slice(8, 10)) : /\badto\b|adiantamento|quinzena/i.test(tudo) ? 15 : 31
-              receita_prevista_id = [...rs].sort((a, b) => Math.abs((a.dia ?? 31) - dia) - Math.abs((b.dia ?? 31) - dia))[0].id
+          const doAssunto = (() => { const m = (email.subject ?? '').match(/\b(0?[1-9]|1[0-2])\s*\/\s*(20\d{2})\b/); return m ? `${m[2]}-${m[1].padStart(2, '0')}` : null })()
+          for (const doc of docs) {
+            const tudo = `${doc.texto}\n${corpo}`
+            // Pessoa: quem encaminhou; se não der, o nome que aparece no holerite.
+            let pessoa = pessoaDoEmail.get(remetente.toLowerCase()) ?? pessoaDoEmail.get(de) ?? null
+            if (!pessoa) pessoa = (mb ?? []).map((x: { nome: string }) => x.nome).find((n: string) => normalizar(tudo).includes(normalizar(n))) ?? null
+            // Linhas do holerite: o que é padrão CLT e o que é variável (hora extra, coparticipação...).
+            let detalhe = doc.buf ? await detalharHolerite(doc.buf, senhasPdf) : null
+            detalhe ??= peloTexto(doc.texto || tudo)
+            // Líquido: pelos totais (vencimentos − descontos) quando as linhas batem; senão, pelo rótulo "líquido".
+            const pelosTotais = detalhe?.confere && detalhe.total_proventos != null && detalhe.total_descontos != null
+              ? Math.round((detalhe.total_proventos - detalhe.total_descontos) * 100) / 100 : null
+            const valor_liquido = pelosTotais ?? acharLiquido(doc.texto || tudo)
+            console.log('holerite linhas', detalhe?.itens.length ?? 0, 'confere', detalhe?.confere ?? false)
+            const competencia = (doc.texto && acharCompetencia(doc.texto)) || acharCompetencia(corpo) || doAssunto
+            const data_pagamento = doc.texto ? acharDataPagamento(doc.texto) : null
+            // Adiantamento: o próprio holerite paga "adiantamento" como provento (no do fim do mês ele aparece como desconto).
+            const adto = detalhe?.itens.length ? detalhe.itens.some((i) => i.tipo === 'provento' && /adiant|quinzen/i.test(i.descricao))
+              : docs.length === 1 && /\badto\b|adiantamento|quinzena/i.test(tudo)
+            // Salário certo: da pessoa, pelo dia do crédito (ou adiantamento = dia 15, senão último dia).
+            let receita_prevista_id: string | null = null
+            if (pessoa) {
+              const { data: rs } = await db.from('receitas_previstas').select('id,dia').is('excluido_em', null).eq('tipo', 'regular').eq('ativo', true).eq('pessoa', pessoa)
+              if (rs?.length) {
+                const dia = data_pagamento ? Number(data_pagamento.slice(8, 10)) : adto ? 15 : 31
+                receita_prevista_id = [...rs].sort((a, b) => Math.abs((a.dia ?? 31) - dia) - Math.abs((b.dia ?? 31) - dia))[0].id
+              }
             }
+            let arquivo_path: string | null = null
+            if (doc.buf) {
+              const caminho = `${new Date().toISOString().slice(0, 7)}/${crypto.randomUUID()}.pdf`
+              const up = await db.storage.from('anexos').upload(caminho, doc.buf, { contentType: 'application/pdf' })
+              if (!up.error) arquivo_path = caminho
+            }
+            const { data: novo, error } = await db.from('holerites_recebidos').insert({
+              pessoa, receita_prevista_id, competencia, valor_liquido, data_pagamento, arquivo_path,
+              itens: detalhe?.itens ?? [], total_proventos: detalhe?.total_proventos ?? null, total_descontos: detalhe?.total_descontos ?? null,
+              assunto: (email.subject ?? '').slice(0, 200), remetente,
+            }).select('id').single()
+            if (error) throw error
+            const mesTxt = competencia ? `${MESES_NOME[Number(competencia.slice(5, 7)) - 1]}` : ''
+            const desc = `holerite${adto ? ' do adiantamento' : ''}${mesTxt ? ` de ${mesTxt}` : ''}${pessoa ? ` d${/a$/i.test(pessoa) ? 'a' : 'o'} ${pessoa}` : ''}`
+            const falta = [!valor_liquido && 'o valor líquido', !competencia && 'o mês', !pessoa && 'de quem é'].filter(Boolean) as string[]
+            await db.from('chat_mensagens').insert({
+              autor: null, tom: 'ok', ref: `holerite-email:${novo.id}`,
+              texto: `🧾 Chegou por e-mail o ${desc}${valor_liquido ? `, líquido ${brl(valor_liquido)}` : ''}.${doc.viaLink ? ' Baixei o PDF pelo link do e-mail.' : !doc.buf ? ' O e-mail veio sem o PDF e o link não baixou o arquivo.' : ''}${resumoVariaveis(detalhe)}${detalhe && !detalhe.confere && detalhe.itens.length ? ' (As linhas não bateram com o total: confira no PDF.)' : ''}${falta.length ? ` Não consegui ler ${falta.join(', ')}: complete na conferência.` : ''} Confira para registrar a receita.`,
+              botoes: [{ rotulo: 'Conferir holerite', acao: `holerite:${novo.id}` }],
+            })
+            resumo.holerites++
+            holerites.push({ titulo: '🧾 Holerite recebido', corpo: `${desc[0].toUpperCase()}${desc.slice(1)}${valor_liquido ? `, líquido ${brl(valor_liquido)}` : ''}. Toque para conferir.` })
           }
-          let arquivo_path: string | null = null
-          const conteudo = bufPdf
-          if (conteudo) {
-            const caminho = `${new Date().toISOString().slice(0, 7)}/${crypto.randomUUID()}.pdf`
-            const up = await db.storage.from('anexos').upload(caminho, conteudo, { contentType: 'application/pdf' })
-            if (!up.error) arquivo_path = caminho
-          }
-          const { data: novo, error } = await db.from('holerites_recebidos').insert({
-            pessoa, receita_prevista_id, competencia, valor_liquido, data_pagamento, arquivo_path,
-            itens: detalhe?.itens ?? [], total_proventos: detalhe?.total_proventos ?? null, total_descontos: detalhe?.total_descontos ?? null,
-            assunto: (email.subject ?? '').slice(0, 200), remetente,
-          }).select('id').single()
-          if (error) throw error
-          const mesTxt = competencia ? `${MESES_NOME[Number(competencia.slice(5, 7)) - 1]}` : ''
-          const desc = `holerite${mesTxt ? ` de ${mesTxt}` : ''}${pessoa ? ` d${/a$/i.test(pessoa) ? 'a' : 'o'} ${pessoa}` : ''}`
-          const falta = [!valor_liquido && 'o valor líquido', !competencia && 'o mês', !pessoa && 'de quem é'].filter(Boolean) as string[]
-          await db.from('chat_mensagens').insert({
-            autor: null, tom: 'ok', ref: `holerite-email:${novo.id}`,
-            texto: `🧾 Chegou por e-mail o ${desc}${valor_liquido ? `, líquido ${brl(valor_liquido)}` : ''}.${pdfLink ? ' Baixei o PDF pelo link do e-mail.' : !pdf ? ' O e-mail veio sem o PDF e o link não baixou o arquivo.' : ''}${resumoVariaveis(detalhe)}${detalhe && !detalhe.confere && detalhe.itens.length ? ' (As linhas não bateram com o total: confira no PDF.)' : ''}${falta.length ? ` Não consegui ler ${falta.join(', ')}: complete na conferência.` : ''} Confira para registrar a receita.`,
-            botoes: [{ rotulo: 'Conferir holerite', acao: `holerite:${novo.id}` }],
-          })
-          resumo.holerites++
           await registrar('holerite')
           await imap.cmd(`UID STORE ${uid} +FLAGS (\\Seen)`)
-          holerites.push({ titulo: '🧾 Holerite recebido', corpo: `${desc[0].toUpperCase()}${desc.slice(1)}${valor_liquido ? `, líquido ${brl(valor_liquido)}` : ''}. Toque para conferir.` })
           continue
         }
 

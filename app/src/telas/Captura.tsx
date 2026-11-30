@@ -5,7 +5,7 @@ import CartaoChat from './CartaoChat'
 import type { Campo, LancChat, Rascunho } from './CartaoChat'
 import FormLancamento from './FormLancamento'
 import { Icone } from '../lib/icones'
-import { ReceberForm, marcarHolerite, pistasDoAssunto, variaveisDoHolerite } from './Holerites'
+import { NovoSalario, ReceberForm, diaDoSalario, marcarHolerite, pistasDoAssunto, salarioCompativel, variaveisDoHolerite } from './Holerites'
 import type { ReceitaH, SugestaoHolerite } from './Holerites'
 import { supabase, brl } from '../lib/supabase'
 
@@ -299,7 +299,10 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome, meuId }: { ba
       .is('excluido_em', null).eq('tipo', 'regular').eq('ativo', true).order('pessoa').order('dia')
     const lista = (data ?? []) as ReceitaH[]
     setReceitas(lista)
-    setReceitaId(extra?.receitaId && lista.some((x) => x.id === extra.receitaId) ? extra.receitaId : lista.length ? receitaProvavel(lista, funcionario, meuNome, sug?.data_pagamento).id : '')
+    // Holerite do e-mail: só usa um salário que bata com o dia do crédito; senão oferece criar o salário certo.
+    const dia = diaDoSalario(sug?.data_pagamento, (sug?.detalhe ?? []).some((i) => i.tipo === 'provento' && /adiant|quinzen/i.test(i.descricao)))
+    setReceitaId(extra?.recebidoId ? salarioCompativel(lista, dia, funcionario, extra.receitaId)?.id ?? ''
+      : extra?.receitaId && lista.some((x) => x.id === extra.receitaId) ? extra.receitaId : lista.length ? receitaProvavel(lista, funcionario, meuNome, sug?.data_pagamento).id : '')
     setEtapa({ modo: 'holerite', arquivo: arq, sugestao: sug, funcionario, aviso, arquivoPath: extra?.arquivoPath, recebidoId: extra?.recebidoId, msgId: extra?.msgId })
   }
 
@@ -731,9 +734,13 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome, meuId }: { ba
           <>
             <label className="form"><span className="mut sm">De qual salário é este holerite?{etapa.funcionario ? ` (no holerite: ${etapa.funcionario})` : ''}</span>
               <select value={receitaId} onChange={(e) => setReceitaId(e.target.value)}>
+                {!receitaId && <option value="">Novo salário…</option>}
                 {receitas.map((x) => <option key={x.id} value={x.id}>{x.descricao} · {x.pessoa}</option>)}
               </select>
             </label>
+            {!r && <NovoSalario pessoa={etapa.funcionario} dia={diaDoSalario(etapa.sugestao?.data_pagamento, (etapa.sugestao?.detalhe ?? []).some((i) => i.tipo === 'provento' && /adiant|quinzen/i.test(i.descricao)))}
+              valor={etapa.sugestao?.valor_liquido ?? null} membros={base.membros.map((m) => m.nome)}
+              onCriado={async (id) => { await abrirHolerite(etapa.arquivo, etapa.sugestao, etapa.funcionario, etapa.aviso, { arquivoPath: etapa.arquivoPath, recebidoId: etapa.recebidoId, msgId: etapa.msgId, receitaId: id }) }} />}
             {r && <ReceberForm key={r.id} r={r} base={base} arquivoInicial={etapa.arquivo} sugestao={etapa.sugestao} arquivoPath={etapa.arquivoPath}
               onConfirmado={etapa.recebidoId ? async () => { await marcarHolerite(etapa.recebidoId!, 'confirmado'); if (etapa.msgId) tirarBotoes(etapa.msgId) } : undefined}
               onFim={() => voltar(true)} onCancelar={() => voltar(false)} />}

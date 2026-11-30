@@ -13,7 +13,7 @@ const r2 = (n: number) => Math.round(n * 100) / 100
 // Padrão CLT: o que todo holerite tem. O resto é variável e merece atenção.
 export function ehPadraoClt(descricao: string) {
   const d = descricao.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/^(desc(onto)?\.?|desc\.)\s+(de\s+)?/, '').trim()
-  return /^(salario( base| mensal| normal| contratual)?$|salario\b(?!.*(familia|maternidade|substitui))|horas? normais|dias? (normais|trabalhad)|adiant|inss|i\.?n\.?s\.?s|irrf|i\.?r\.?r\.?f|imposto de renda|i\.?r\.? ?s\/|fgts|vale[ -]*transporte|v\.?t\.?( |$)|arredond)/.test(d)
+  return /^(salario( base| mensal| normal| contratual)?$|salario\b(?!.*(familia|maternidade|substitui))|horas? normais|dias? (normais|trabalhad)|adiant|inss|i\.?n\.?s\.?s|irrf|i\.?r\.?r\.?f|imposto de renda|ir( retido| fonte| s\/|$)|i\.?r\.? ?s\/|fgts|vale[ -]*transporte|v\.?t\.?( |$)|arredond)/.test(d)
 }
 // Sem posição das colunas: decide pelo nome.
 const pareceDesconto = (d: string) => /inss|irrf|imposto|adiant|desc|vale|plano|sa[uú]de|m[eé]dic|odonto|copart|falta|atraso|pens[aã]o|contribui|sindic|empr[eé]stimo|consignad|seguro|farm[aá]cia|refei|alimenta|mensalidade|d[eé]bito/i.test(d)
@@ -49,29 +49,32 @@ export async function pelaPosicao(pdf: Awaited<ReturnType<typeof getDocumentProx
   linhas.forEach((l) => l.sort((a, b) => a.x - b.x))
   const ih = linhas.findIndex((l) => l.some((t) => /^(proventos|vencimentos|cr[eé]ditos)$/i.test(t.s)) && l.some((t) => /^(descontos|d[eé]bitos)$/i.test(t.s)))
   if (ih < 0) return null
-  const cab = linhas[ih]
-  const colP = cab.find((t) => /^(proventos|vencimentos|cr[eé]ditos)$/i.test(t.s))!.d
-  const colD = cab.find((t) => /^(descontos|d[eé]bitos)$/i.test(t.s))!.d
-  const colR = cab.find((t) => /^refer/i.test(t.s))?.d ?? null
+  type Col = { x: number; d: number }
+  const colunas = (l: T[]) => {
+    const achar = (re: RegExp) => { const t = l.find((t) => re.test(t.s)); return t ? { x: t.x, d: t.d } : null }
+    return { P: achar(/^(proventos|vencimentos|cr[eé]ditos)$/i), D: achar(/^(descontos|d[eé]bitos)$/i), R: achar(/^(refer|qtde|quant)/i), L: achar(/^l[ií]quido$/i) }
+  }
+  let cols = colunas(linhas[ih])
+  // Coluna mais perto: compara o início e o fim do valor com o início e o fim do cabeçalho (serve para texto alinhado à esquerda ou à direita).
   const coluna = (t: T) => {
-    const c: [string, number][] = [['P', Math.abs(t.d - colP)], ['D', Math.abs(t.d - colD)]]
-    if (colR != null) c.push(['R', Math.abs(t.d - colR)])
-    return c.sort((a, b) => a[1] - b[1])[0][0]
+    const dist = (c: Col | null) => c ? Math.min(Math.abs(t.x - c.x), Math.abs(t.d - c.d)) : Infinity
+    return (Object.entries(cols) as [string, Col | null][]).map(([k, c]) => [k, dist(c)] as [string, number]).sort((a, b) => a[1] - b[1])[0][0]
   }
   const itens: LinhaHolerite[] = []
   let tp: number | null = null, td: number | null = null
-  for (const l of linhas.slice(ih + 1)) {
+  const resto = linhas.slice(ih + 1)
+  let k = 0
+  for (; k < resto.length; k++) {
+    const l = resto[k]
     const texto = l.map((t) => t.s).join(' ')
-    if (/^total/i.test(l[0].s)) {
-      for (const t of l.filter((t) => MOEDA.test(t.s))) { const c = coluna(t); if (c === 'P') tp = num(t.s); else if (c === 'D') td = num(t.s) }
-      break
-    }
+    // Fim das linhas: total, ou o bloco de bases (INSS, FGTS, IR), que não é provento nem desconto.
+    if (/^totais?$/i.test(l[0].s) || /^total\b/i.test(texto) || /base\s*\/\s*outros|^-{3,}/i.test(texto)) break
     if (/l[ií]quido|sal[aá]rio base\s+sal|banco:|ag[eê]ncia/i.test(texto)) continue
     const valores = l.filter((t) => MOEDA.test(t.s)).map((t) => ({ t, c: coluna(t) }))
     const p = valores.filter((v) => v.c === 'P'), d = valores.filter((v) => v.c === 'D')
     if (!p.length && !d.length) continue
     const cod = /^\d{1,5}$/.test(l[0].s) ? l[0] : null
-    const refToks = l.filter((t) => t !== cod && colR != null && coluna(t) === 'R' && !/[a-z]{3,}/i.test(t.s))
+    const refToks = l.filter((t) => t !== cod && cols.R && coluna(t) === 'R' && /\d/.test(t.s) && !/[a-z]{3,}/i.test(t.s))
     const ref = refToks.map((t) => t.s).join(' ') || null
     const nomeToks = l.filter((t) => t !== cod && !valores.some((v) => v.t === t) && !refToks.includes(t))
     const codigo = cod?.s ?? null
@@ -81,6 +84,18 @@ export async function pelaPosicao(pdf: Awaited<ReturnType<typeof getDocumentProx
       const valor = num(v.t.s)
       if (valor > 0) itens.push({ codigo, descricao, referencia: ref, tipo: v.tipo, valor, padrao: ehPadraoClt(descricao) })
     }
+  }
+  // Totais: linha "Total"/"TOTAIS"; os valores podem estar na mesma linha ou colados nela (até 4 pt acima ou abaixo),
+  // alinhados com o cabeçalho de totais mais próximo acima (ex.: VENCIMENTOS DESCONTOS LÍQUIDO).
+  for (let q = k; q < resto.length; q++) {
+    const l = resto[q]
+    const c = colunas(l)
+    if (c.P && c.D) { cols = c; continue }
+    if (!(/^totais?$/i.test(l[0].s) || /^total\b/i.test(l.map((t) => t.s).join(' ')))) continue
+    const y = l[0].y
+    const vals = resto.filter((r) => Math.abs(r[0].y - y) <= 4).flat().filter((t) => MOEDA.test(t.s))
+    for (const t of vals) { const cc = coluna(t); if (cc === 'P') tp = num(t.s); else if (cc === 'D') td = num(t.s) }
+    break
   }
   return itens.length ? montar(itens, tp, td) : null
 }
@@ -92,10 +107,13 @@ export function peloTexto(texto: string): Detalhe | null {
   if (ih < 0) return null
   const itens: LinhaHolerite[] = []
   let tp: number | null = null, td: number | null = null
+  let fimItens = false
   for (const l of ls.slice(ih + 1)) {
     const t = l.trim()
-    const tot = t.match(/^total\s+(\d{1,3}(?:\.\d{3})*,\d{2})\s+(\d{1,3}(?:\.\d{3})*,\d{2})/i)
+    const tot = t.match(/^tota(?:l|is)\s+(\d{1,3}(?:\.\d{3})*,\d{2})\s+(\d{1,3}(?:\.\d{3})*,\d{2})/i)
     if (tot) { tp = num(tot[1]); td = num(tot[2]); break }
+    if (/^-{3,}|base\s*\/\s*outros/i.test(t)) { fimItens = true; continue }
+    if (fimItens) continue
     const m = t.match(/^(\d{1,5})\s+(.+?)\s+(?:([\d.,:]+\s*%?)\s+)?(\d{1,3}(?:\.\d{3})*,\d{2})$/)
     if (!m) continue
     const descricao = m[2].trim()
