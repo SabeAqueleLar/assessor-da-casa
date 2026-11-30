@@ -14,7 +14,8 @@ export type Lancamento = {
   descricao: string
   estabelecimento: string | null
   valor: number
-  competencia?: string | null   // conta paga adiantada: mês do vencimento (conta no orçamento desse mês)
+  competencia?: string | null
+  vencimento_id?: string | null   // conta paga adiantada: mês do vencimento (conta no orçamento desse mês)
   data: string
   categoria_id: string | null
   conta_id: string | null

@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { supabase, brl } from '../lib/supabase'
 import type { Base, Lancamento } from '../lib/dados'
 import { fmtData, fmtDataHora, hoje, linkAnexo, normalizar } from '../lib/dados'
+import { lerComprovante } from '../lib/comprovante'
+import { avisar } from '../lib/aviso'
 
 const MESES_NOME = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro']
 import FormLancamento from './FormLancamento'
@@ -54,7 +56,7 @@ export default function Lancamentos({ base, iaAtiva, recarregarBase }: { base: B
   }, [carregar])
 
   async function abrir(l: Lancamento) {
-    setAberto(l); setConfirmaExcluir(false)
+    setAberto(l); setConfirmaExcluir(false); setLeitura(undefined)
     const { data } = await supabase.from('historico').select('id,acao,alteracoes,usuario,em').eq('tabela', 'lancamentos').eq('registro_id', l.id).order('em', { ascending: false })
     setHistorico((data ?? []) as Hist[])
   }
@@ -72,6 +74,25 @@ export default function Lancamentos({ base, iaAtiva, recarregarBase }: { base: B
 
   async function confirmarTodos() {
     for (const l of pendentes.filter((p) => p.status_categoria === 'a_confirmar')) await confirmar(l)
+  }
+
+  // Lê a data escrita no comprovante anexado e oferece corrigir a data do lançamento (e o "pago em" da conta).
+  const [leitura, setLeitura] = useState<{ status: 'lendo' | 'pronto' | 'falhou'; data?: string | null }>()
+  async function lerData() {
+    if (!aberto?.anexo_path) return
+    setLeitura({ status: 'lendo' })
+    try {
+      const { data: arq, error } = await supabase.storage.from('anexos').download(aberto.anexo_path)
+      if (error || !arq) throw error
+      const r = await lerComprovante(arq)
+      setLeitura({ status: 'pronto', data: r.data })
+    } catch { setLeitura({ status: 'falhou' }) }
+  }
+  async function aplicarData(data: string) {
+    if (!aberto) return
+    await supabase.from('lancamentos').update({ data }).eq('id', aberto.id)
+    if (aberto.vencimento_id) await supabase.from('vencimentos').update({ pago_em: data }).eq('id', aberto.vencimento_id)
+    avisar('Data corrigida'); setLeitura(undefined); setAberto(null); carregar()
   }
 
   async function excluir() {
@@ -131,7 +152,14 @@ export default function Lancamentos({ base, iaAtiva, recarregarBase }: { base: B
         <div className="cartao">
           <h2>Editar lançamento</h2>
           <FormLancamento base={base} iaAtiva={iaAtiva} existente={aberto} onSalvo={() => { setAberto(null); carregar(); recarregarBase() }} onCancelar={() => setAberto(null)} />
-          {aberto.anexo_path && <button className="sec" onClick={() => verAnexo(aberto.anexo_path!)}>Ver anexo</button>}
+          {aberto.anexo_path && <div className="linha">
+            <button className="sec" onClick={() => verAnexo(aberto.anexo_path!)}>Ver anexo</button>
+            <button className="sec" disabled={leitura?.status === 'lendo'} onClick={lerData}>{leitura?.status === 'lendo' ? 'Lendo…' : 'Ler data do comprovante'}</button>
+          </div>}
+          {leitura?.status === 'falhou' && <p className="dica">Não consegui ler o comprovante.</p>}
+          {leitura?.status === 'pronto' && (!leitura.data ? <p className="dica">Não achei a data no comprovante.</p>
+            : leitura.data === aberto.data ? <p className="dica">A data do comprovante ({fmtData(leitura.data)}) já é a do lançamento.</p>
+            : <p className="dica">O comprovante diz {fmtData(leitura.data)} (está {fmtData(aberto.data)}). <button className="link" onClick={() => aplicarData(leitura.data!)}>Corrigir para {fmtData(leitura.data)}</button></p>)}
         </div>
         <div className="cartao">
           <h2>Histórico</h2>

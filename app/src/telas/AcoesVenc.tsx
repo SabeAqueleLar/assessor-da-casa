@@ -5,6 +5,7 @@ import { enviarAnexo, hoje, linkAnexo, numero, ORIGENS } from '../lib/dados'
 import type { Venc } from './Vencimentos'
 import FormaPagamento, { nomeForma, tipoChavePix } from './FormaPagamento'
 import { avisar } from '../lib/aviso'
+import { lerComprovante } from '../lib/comprovante'
 
 export type FixaResumo = { id: string; forma: string | null; conta_id: string | null; pix_chave?: string | null; beneficiario?: string | null }
 
@@ -21,6 +22,24 @@ export default function AcoesVenc({ v, fixa, base, onMudou }: { v: Venc; fixa?: 
   const [ocupado, setOcupado] = useState(false)
   const [copiado, setCopiado] = useState('')
   const [menu, setMenu] = useState(false)
+  // Leitura do comprovante: preenche a data do pagamento (e o valor, se mudou) com o que está escrito nele.
+  const [leitura, setLeitura] = useState<'' | 'lendo' | string>('')
+  async function anexarComprovante(arq: File | null) {
+    if (!pagando) return
+    const atual = { ...pagando, arquivo: arq }
+    setPagando(atual)
+    if (!arq) { setLeitura(''); return }
+    setLeitura('lendo')
+    try {
+      const r = await lerComprovante(arq)
+      const usarData = !!r.data && r.data <= hj
+      const usarValor = !!r.valor && Math.abs(r.valor - (numero(atual.valor) ?? 0)) >= 0.01
+      setPagando((p) => p && ({ ...p, ...(usarData ? { data: r.data! } : {}), ...(usarValor ? { valor: String(r.valor).replace('.', ',') } : {}) }))
+      const partes = [usarData && `data ${r.data!.slice(8, 10)}/${r.data!.slice(5, 7)}/${r.data!.slice(0, 4)}`,
+        usarValor && `valor ${r.valor!.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}`].filter(Boolean)
+      setLeitura(usarData ? `Lido do comprovante: ${partes.join(' e ')}. Confira.` : 'Não achei a data no comprovante: confira o campo Data.')
+    } catch { setLeitura('Não consegui ler o comprovante: confira o campo Data.') }
+  }
 
   async function copiar(texto: string, qual: string) {
     try { await navigator.clipboard.writeText(texto); setCopiado(qual); setTimeout(() => setCopiado(''), 2000) } catch { /* sem permissão */ }
@@ -85,9 +104,10 @@ export default function AcoesVenc({ v, fixa, base, onMudou }: { v: Venc; fixa?: 
       {pagando.forma === 'pix' && pix && (
         <p className="forma-info sm"><span className="chave">Chave Pix: {pix}</span> <button type="button" className="link" onClick={() => copiar(pix, 'chave')}>{copiado === 'chave' ? 'Copiada' : 'Copiar'}</button></p>
       )}
-      <label>Comprovante (obrigatório)<input type="file" accept="image/*,application/pdf" onChange={(e) => setPagando({ ...pagando, arquivo: e.target.files?.[0] ?? null })} /></label>
+      <label>Comprovante (obrigatório)<input type="file" accept="image/*,application/pdf" onChange={(e) => anexarComprovante(e.target.files?.[0] ?? null)} /></label>
+      {leitura && <p className="dica">{leitura === 'lendo' ? 'Lendo a data do comprovante…' : leitura}</p>}
       {erro && <p className="erro">{erro}</p>}
-      <div className="linha"><button className="pri" disabled={ocupado} onClick={confirmarPagamento}>{ocupado ? 'Salvando…' : 'Confirmar pagamento'}</button><button className="sec" onClick={() => setPagando(null)}>Cancelar</button></div>
+      <div className="linha"><button className="pri" disabled={ocupado || leitura === 'lendo'} onClick={confirmarPagamento}>{ocupado ? 'Salvando…' : 'Confirmar pagamento'}</button><button className="sec" onClick={() => setPagando(null)}>Cancelar</button></div>
     </div>
   )
 
@@ -106,7 +126,7 @@ export default function AcoesVenc({ v, fixa, base, onMudou }: { v: Venc; fixa?: 
     </div>
   )
 
-  const iniciarPagamento = () => { setErro(''); setMenu(false); setPagando({ valor: v.valor != null ? String(v.valor).replace('.', ',') : '', data: hj, forma: forma || 'boleto', conta_id: fixa?.conta_id ?? base.contas[0]?.id ?? '', cartao_id: base.cartoes[0]?.id ?? '', arquivo: null }) }
+  const iniciarPagamento = () => { setErro(''); setLeitura(''); setMenu(false); setPagando({ valor: v.valor != null ? String(v.valor).replace('.', ',') : '', data: hj, forma: forma || 'boleto', conta_id: fixa?.conta_id ?? base.contas[0]?.id ?? '', cartao_id: base.cartoes[0]?.id ?? '', arquivo: null }) }
   const iniciarEdicao = () => { setErro(''); setMenu(false); setEdit({ valor: v.valor != null ? String(v.valor).replace('.', ',') : '', linha: v.linha_digitavel ?? '', arquivo: null, categoria_id: v.categoria_id ?? '', vencimento: v.vencimento, forma: forma || 'boleto', pixChave: pix, beneficiario: quem }) }
   // O que copiar para pagar: chave Pix, Pix copia e cola ou código de barras.
   const copia = v.status !== 'aberta' ? null
