@@ -4,7 +4,7 @@ import type { Base, Conta } from '../lib/dados'
 import { fmtData, hoje, numero } from '../lib/dados'
 import Cartoes from './Cartoes'
 import PagamentosMes from './PagamentosMes'
-import { HistoricoHolerites, HoleritesRecebidos, ReceberForm } from './Holerites'
+import { HistoricoSalario, HoleritesRecebidos, ReceberForm, nomePagamento } from './Holerites'
 
 type Receita = {
   id: string; descricao: string; pessoa: string; tipo: 'regular' | 'pontual'; valor: number
@@ -203,7 +203,7 @@ export default function Contas({ base, recarregarBase, inicial }: { base: Base; 
         <div className="cab"><h2>Receitas previstas</h2>
           {!formReceita && <button className="sec" onClick={() => setFormReceita({ ...vazioReceita })}>+ Receita</button>}
         </div>
-        <p className="mut sm">Renda regular por mês: <strong>{brl(rendaRegular)}</strong>. É a base das metas do orçamento. 13º, PLR e eventuais ficam fora.</p>
+        <p className="mut sm">Renda do mês: <strong>{brl(rendaRegular)}</strong> (soma dos salários). É a base das metas do orçamento; 13º, PLR e eventuais ficam fora.</p>
         {formReceita && (
           <form className="form bloco" onSubmit={salvarReceita}>
             <div className="segmento duas-op" role="radiogroup" aria-label="Tipo de receita">
@@ -253,28 +253,61 @@ export default function Contas({ base, recarregarBase, inicial }: { base: Base; 
           </form>
         )}
         <ul className="itens">
-          {receitas.map((r) => {
-            const recebida = r.tipo === 'regular' ? recebidaNoMes(r) : recebidaPontual(r)
+          {/* Salário: um cartão por pessoa, somando os pagamentos do mês (adiantamento + saldo). */}
+          {[...new Set(receitas.filter((r) => r.tipo === 'regular').map((r) => r.pessoa))].map((pessoa) => {
+            const pags = receitas.filter((r) => r.tipo === 'regular' && r.pessoa === pessoa).sort((a, b) => (a.dia ?? 31) - (b.dia ?? 31))
+            const varios = pags.length > 1
+            const chave = `sal-${pessoa}`
+            return (
+              <li key={chave} className="coluna salario">
+                <div className="linha-item">
+                  <div className="item-txt"><strong>Salário · {pessoa}</strong>
+                    <span className="mut sm">{varios ? `${pags.length} pagamentos por mês` : nomePagamento(pags[0].dia, false, true)}{pags[0].conta_id ? ` · ${base.contas.find((c) => c.id === pags[0].conta_id)?.apelido ?? ''}` : ''}</span></div>
+                  <span className="valor pos">{brl(pags.reduce((s2, r) => s2 + Number(r.valor), 0))}<small className="mut"> /mês</small></span>
+                </div>
+                {pags.map((r, i) => {
+                  const recebida = recebidaNoMes(r)
+                  return (
+                    <div key={r.id} className="pagamento">
+                      <div className="linha-item">
+                        <span className="sm">{nomePagamento(r.dia, varios, i === 0)}</span>
+                        <span className="sm">{brl(r.valor)}</span>
+                      </div>
+                      <div className="linha acoes-item">
+                        {recebida ? <span className="ok sm">Recebido este mês</span> : <button className="link" onClick={() => setRecebendo(r.id)}><strong>Recebi</strong></button>}
+                        {recebida && <button className="link" onClick={() => setRecebendo(r.id)}>Anexar holerite</button>}
+                        <button className="link" onClick={() => setFormReceita({ id: r.id, descricao: r.descricao, pessoa: r.pessoa, tipo: r.tipo, valor: String(r.valor).replace('.', ','), dia: String(r.dia ?? 15), data: r.data ?? hoje(), conta_id: r.conta_id ?? '', destino_deposito: r.destino_deposito ?? '', pagamentos: [] })}>Editar</button>
+                        {confirmaExcluir === r.id
+                          ? <button className="link perigo-txt" onClick={() => excluirReceita(r.id)}>Confirmar exclusão</button>
+                          : <button className="link" onClick={() => setConfirmaExcluir(r.id)}>Excluir</button>}
+                      </div>
+                      {recebendo === r.id && <ReceberForm r={r} base={base} onFim={() => { setRecebendo(null); carregar() }} onCancelar={() => setRecebendo(null)} />}
+                    </div>
+                  )
+                })}
+                <button className="link" onClick={() => setVerHolerites(verHolerites === chave ? null : chave)}>{verHolerites === chave ? 'Esconder holerites' : 'Holerites por mês'}</button>
+                {verHolerites === chave && <HistoricoSalario pagamentos={pags} />}
+              </li>
+            )
+          })}
+          {receitas.filter((r) => r.tipo !== 'regular').map((r) => {
+            const recebida = recebidaPontual(r)
             return (
               <li key={r.id} className="coluna">
                 <div className="linha-item">
                   <div className="item-txt">
                     <strong>{r.descricao} · {r.pessoa}</strong>
                     <span className="mut sm">
-                      {r.tipo === 'regular' ? (r.dia === 31 ? 'Todo último dia' : `Todo dia ${r.dia}`) : `Previsto ${fmtData(r.data!)}`}
+                      {`Previsto ${fmtData(r.data!)}`}
                       {r.conta_id ? ` · ${base.contas.find((c) => c.id === r.conta_id)?.apelido ?? ''}` : ''}
                       {r.destino_deposito ? ` · vai para ${r.destino_deposito}` : ''}
                     </span>
                   </div>
                   <span className="valor pos">{brl(r.valor)}</span>
                 </div>
-                {r.tipo === 'regular' && <span className="mut sm">{r.base_definida_em ? `Salário-base pelo holerite de ${r.base_definida_em.slice(5, 7)}/${r.base_definida_em.slice(2, 4)}` : 'Salário-base estimado: anexe o primeiro holerite no "Recebi" para definir'}</span>}
                 {recebendo === r.id && <ReceberForm r={r} base={base} onFim={() => { setRecebendo(null); carregar() }} />}
-                {verHolerites === r.id && <HistoricoHolerites receitaId={r.id} />}
                 <div className="linha acoes-item">
-                  {recebida ? <span className="ok sm">{r.tipo === 'regular' ? 'Recebida este mês' : 'Recebida'}{r.tipo === 'regular' && <> · <button className="link" onClick={() => setRecebendo(r.id)}>Anexar holerite</button></>}</span>
-                    : <button className="link" onClick={() => setRecebendo(r.id)}><strong>Recebi</strong></button>}
-                  {r.tipo === 'regular' && <button className="link" onClick={() => setVerHolerites(verHolerites === r.id ? null : r.id)}>Holerites</button>}
+                  {recebida ? <span className="ok sm">Recebida</span> : <button className="link" onClick={() => setRecebendo(r.id)}><strong>Recebi</strong></button>}
                   <button className="link" onClick={() => setFormReceita({ id: r.id, descricao: r.descricao, pessoa: r.pessoa, tipo: r.tipo, valor: String(r.valor).replace('.', ','), dia: String(r.dia ?? 15), data: r.data ?? hoje(), conta_id: r.conta_id ?? '', destino_deposito: r.destino_deposito ?? '', pagamentos: [] })}>Editar</button>
                   {confirmaExcluir === r.id
                     ? <button className="link perigo-txt" onClick={() => excluirReceita(r.id)}>Confirmar exclusão</button>

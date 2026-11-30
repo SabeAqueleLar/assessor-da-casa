@@ -491,3 +491,7 @@ input[type=checkbox] { accent-color: var(--green); width: 20px; height: 20px; mi
 .ambar { color: var(--amber); }
 .holerite-linhas { display: grid; gap: 6px; padding: 10px 12px; background: var(--fill); border-radius: 12px; }
 .holerite-linhas .itens li { padding: 8px 0; }
+.salario .pagamento { display: grid; gap: 2px; padding: 10px 12px; background: var(--fill); border-radius: 12px; margin-top: 6px; }
+.salario .valor small { font-size: 12px; font-weight: 500; margin-left: 2px; }
+.salario .pagamento .linha-item { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.salario .pagamento .acoes-item { margin-top: 0; }

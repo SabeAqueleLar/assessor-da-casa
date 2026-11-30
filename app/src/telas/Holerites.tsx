@@ -180,6 +180,49 @@ export function HistoricoHolerites({ receitaId }: { receitaId: string }) {
   )
 }
 
+// Salário de uma pessoa recebido em mais de um pagamento (ex.: adiantamento no dia 15 + saldo no último dia):
+// cada mês aparece como um só, com o total e o que veio em cada pagamento.
+export const nomePagamento = (dia: number | null | undefined, varios: boolean, primeiro: boolean) =>
+  `${varios ? (primeiro ? 'Adiantamento' : 'Saldo') : 'Pagamento'} · ${dia === 31 ? 'último dia' : `dia ${dia ?? ''}`}`
+export function HistoricoSalario({ pagamentos }: { pagamentos: ReceitaH[] }) {
+  type H = { id: string; receita_prevista_id: string; competencia: string; valor_liquido: number; itens: Item[]; arquivo_path: string | null }
+  const [lista, setLista] = useState<H[]>([])
+  const ids = pagamentos.map((p) => p.id).join(',')
+  const carregar = useCallback(async () => {
+    const { data } = await supabase.from('holerites').select('id,receita_prevista_id,competencia,valor_liquido,itens,arquivo_path')
+      .in('receita_prevista_id', ids.split(',')).is('excluido_em', null).order('competencia', { ascending: false })
+    setLista((data ?? []) as H[])
+  }, [ids])
+  useEffect(() => { carregar() }, [carregar])
+  async function ver(c: string) { const u = await linkAnexo(c); if (u) window.open(u, '_blank', 'noopener') }
+  const meses = [...new Set(lista.map((h) => h.competencia))]
+  const varios = pagamentos.length > 1
+  if (!meses.length) return <p className="mut sm">Nenhum holerite registrado ainda.</p>
+  return (
+    <ul className="holerites">
+      {meses.map((m) => {
+        const doMes = pagamentos.map((p, i) => ({ p, i, h: lista.find((h) => h.competencia === m && h.receita_prevista_id === p.id) }))
+        const total = doMes.reduce((s, x) => s + Number(x.h?.valor_liquido ?? 0), 0)
+        const completo = doMes.every((x) => x.h)
+        const variaveis = doMes.flatMap((x) => x.h?.itens ?? [])
+        return (
+          <li key={m}>
+            <div className="linha-item">
+              <strong>{fmtComp(m)}</strong>
+              <span>{brl(total)}{!completo && <span className="mut sm"> · falta {doMes.filter((x) => !x.h).map((x) => nomePagamento(x.p.dia, varios, x.i === 0).split(' · ')[0].toLowerCase()).join(' e ')}</span>}</span>
+            </div>
+            {varios && <span className="mut sm">{doMes.filter((x) => x.h).map((x) => `${nomePagamento(x.p.dia, varios, x.i === 0).split(' · ')[0]} ${brl(x.h!.valor_liquido)}`).join(' + ')}</span>}
+            {variaveis.length > 0 && <span className="mut sm">Fora do padrão: {variaveis.map((i) => `${i.tipo === 'acrescimo' ? '+' : '−'} ${i.descricao} ${brl(i.valor)}`).join(' · ')}</span>}
+            <span className="linha">{doMes.filter((x) => x.h?.arquivo_path).map((x) => (
+              <button key={x.p.id} className="link" onClick={() => ver(x.h!.arquivo_path!)}>{varios ? `Holerite ${nomePagamento(x.p.dia, varios, x.i === 0).split(' · ')[0].toLowerCase()}` : 'Ver holerite'}</button>
+            ))}</span>
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
 export type HoleriteRecebido = { id: string; pessoa: string | null; receita_prevista_id: string | null; competencia: string | null; valor_liquido: number | null; data_pagamento: string | null; arquivo_path: string | null; assunto: string | null; status: string; itens?: LinhaHolerite[] }
 // O assunto costuma trazer o mês ("HOLERITE ADTO 07/2026") e se é adiantamento: completa o que o PDF não deu.
 export function pistasDoAssunto(assunto: string | null) {
