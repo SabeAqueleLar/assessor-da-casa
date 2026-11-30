@@ -21,7 +21,6 @@ export default function PagamentosMes({ base, onVerCartoes, abrirFixas }: { base
   const [filtro, setFiltro] = useState<'mes' | 'atrasadas' | 'pagas'>('mes')
   const [fixas, setFixas] = useState<FixaResumo[]>([])
   const [verFerramentas, setVerFerramentas] = useState(!!abrirFixas)
-  const [proximos, setProximos] = useState<Item[]>([])
   const [informar, setInformar] = useState<Informar | null>(null)
   const [erro, setErro] = useState('')
   const hj = hoje()
@@ -51,8 +50,7 @@ export default function PagamentosMes({ base, onVerCartoes, abrirFixas }: { base
     ])
     setFixas((fx.data ?? []) as FixaResumo[])
     const chegaram = (vp.data ?? []).filter((x) => x.criado_em && x.criado_em.slice(0, 10) <= fim)
-    // Já paga: sai daqui e aparece na lista do mês dela, como paga.
-    setProximos(chegaram.filter((x) => x.status !== 'paga').map((x) => ({ id: x.id, nome: x.descricao, valor: x.valor != null ? Number(x.valor) : null, vencimento: x.vencimento, pago: x.status === 'paga', pago_em: x.pago_em, tipo: 'conta' as const, venc: x as Venc })))
+    // Conta que vence no mês seguinte fica só na página daquele mês, mesmo que já tenha chegado.
     const lista: Item[] = (v.data ?? []).map((x) => ({ id: x.id, nome: x.descricao, valor: x.valor != null ? Number(x.valor) : null, vencimento: x.vencimento, pago: x.status === 'paga', pago_em: x.pago_em, tipo: 'conta', venc: x as Venc }))
     for (const x of atr.data ?? []) {
       if (x.status === 'paga' && !(x.pago_em && x.pago_em >= `${mes}-01` && x.pago_em <= fim)) continue
@@ -205,10 +203,6 @@ export default function PagamentosMes({ base, onVerCartoes, abrirFixas }: { base
         {visiveis.map((i) => linha(i))}
         {!visiveis.length && <li className="vazio mut sm">{filtro === 'pagas' ? 'Nenhuma conta paga neste mês ainda.' : filtro === 'atrasadas' ? 'Nenhuma conta atrasada.' : itens.length ? '✓ Tudo pago neste mês.' : 'Nenhuma conta ou fatura vence neste mês.'}</li>}
       </ul>
-      {filtro === 'mes' && proximos.length > 0 && <>
-        <p className="mut sm pm-sub">Já chegaram para {MESES[m % 12].toLowerCase()} (contam no mês que vem):</p>
-        <ul className="pm-lista">{proximos.map((i) => linha(i, true))}</ul>
-      </>}
       <div className="sub">
         <button className="link" onClick={() => setVerFerramentas(!verFerramentas)} aria-expanded={verFerramentas}>{verFerramentas ? 'Fechar' : 'Conta avulsa, contas fixas e boletos por e-mail'}</button>
         {verFerramentas && <Vencimentos base={base} onMudou={carregar} novaFixa={abrirFixas} />}
