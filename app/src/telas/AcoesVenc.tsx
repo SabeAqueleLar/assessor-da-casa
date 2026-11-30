@@ -126,6 +126,22 @@ export default function AcoesVenc({ v, fixa, base, onMudou }: { v: Venc; fixa?: 
     </div>
   )
 
+  // Conta já paga: lê a data escrita no comprovante e corrige o "pago em" e a data do lançamento.
+  async function corrigirDataPeloComprovante() {
+    if (!v.comprovante_path) return
+    avisar('Lendo a data do comprovante…')
+    try {
+      const { data: arq, error } = await supabase.storage.from('anexos').download(v.comprovante_path)
+      if (error || !arq) throw error
+      const r = await lerComprovante(arq)
+      if (!r.data || r.data > hj) { avisar('Não achei a data no comprovante.'); return }
+      const br = `${r.data.slice(8, 10)}/${r.data.slice(5, 7)}/${r.data.slice(0, 4)}`
+      if (r.data === v.pago_em) { avisar(`A data já está certa: ${br}.`); return }
+      await supabase.from('vencimentos').update({ pago_em: r.data }).eq('id', v.id)
+      if (v.lancamento_id) await supabase.from('lancamentos').update({ data: r.data }).eq('id', v.lancamento_id)
+      avisar(`Data corrigida para ${br}, como está no comprovante.`); onMudou()
+    } catch { avisar('Não consegui ler o comprovante.') }
+  }
   const iniciarPagamento = () => { setErro(''); setLeitura(''); setMenu(false); setPagando({ valor: v.valor != null ? String(v.valor).replace('.', ',') : '', data: hj, forma: forma || 'boleto', conta_id: fixa?.conta_id ?? base.contas[0]?.id ?? '', cartao_id: base.cartoes[0]?.id ?? '', arquivo: null }) }
   const iniciarEdicao = () => { setErro(''); setMenu(false); setEdit({ valor: v.valor != null ? String(v.valor).replace('.', ',') : '', linha: v.linha_digitavel ?? '', arquivo: null, categoria_id: v.categoria_id ?? '', vencimento: v.vencimento, forma: forma || 'boleto', pixChave: pix, beneficiario: quem }) }
   // O que copiar para pagar: chave Pix, Pix copia e cola ou código de barras.
@@ -139,6 +155,7 @@ export default function AcoesVenc({ v, fixa, base, onMudou }: { v: Venc; fixa?: 
     ...(v.status === 'aberta' && v.pix_copia_cola && copia?.texto !== v.pix_copia_cola ? [{ rotulo: 'Copiar Pix copia e cola', fazer: () => copiar(v.pix_copia_cola!, 'pixcc') }] : []),
     ...(v.boleto_path ? [{ rotulo: 'Ver boleto', fazer: () => abrir(v.boleto_path!) }] : []),
     ...(v.comprovante_path && v.status === 'aberta' ? [{ rotulo: 'Ver comprovante', fazer: () => abrir(v.comprovante_path!) }] : []),
+    ...(v.comprovante_path && v.status === 'paga' ? [{ rotulo: 'Corrigir data pelo comprovante', fazer: corrigirDataPeloComprovante }] : []),
   ]
 
   return (

@@ -51,7 +51,8 @@ export default function PagamentosMes({ base, onVerCartoes, abrirFixas }: { base
     ])
     setFixas((fx.data ?? []) as FixaResumo[])
     const chegaram = (vp.data ?? []).filter((x) => x.criado_em && x.criado_em.slice(0, 10) <= fim)
-    setProximos(chegaram.map((x) => ({ id: x.id, nome: x.descricao, valor: x.valor != null ? Number(x.valor) : null, vencimento: x.vencimento, pago: x.status === 'paga', pago_em: x.pago_em, tipo: 'conta' as const, venc: x as Venc })))
+    // Já paga: sai daqui e aparece na lista do mês dela, como paga.
+    setProximos(chegaram.filter((x) => x.status !== 'paga').map((x) => ({ id: x.id, nome: x.descricao, valor: x.valor != null ? Number(x.valor) : null, vencimento: x.vencimento, pago: x.status === 'paga', pago_em: x.pago_em, tipo: 'conta' as const, venc: x as Venc })))
     const lista: Item[] = (v.data ?? []).map((x) => ({ id: x.id, nome: x.descricao, valor: x.valor != null ? Number(x.valor) : null, vencimento: x.vencimento, pago: x.status === 'paga', pago_em: x.pago_em, tipo: 'conta', venc: x as Venc }))
     for (const x of atr.data ?? []) {
       if (x.status === 'paga' && !(x.pago_em && x.pago_em >= `${mes}-01` && x.pago_em <= fim)) continue
@@ -166,7 +167,7 @@ export default function PagamentosMes({ base, onVerCartoes, abrirFixas }: { base
           <span className="pm-marca" aria-hidden>{i.pago ? '✓' : '○'}</span>
           <span className="pm-nome">{i.nome}<small className={i.atraso && !i.pago ? 'erro' : 'mut'}>
             {i.pago
-              ? (i.tipo === 'lancado' ? `lançado${i.pago_em ? ` até ${fmtData(i.pago_em)}` : ''}` : `pago${i.pago_em ? ` em ${fmtData(i.pago_em)}` : ''}`)
+              ? (i.tipo === 'lancado' ? `lançado${i.pago_em ? ` até ${fmtData(i.pago_em)}` : ''}` : `pago${i.pago_em ? ` em ${fmtData(i.pago_em)}` : ''}${i.tipo === 'conta' && i.vencimento ? ` · vencimento ${fmtData(i.vencimento)}` : ''}`)
               : `${i.atraso ? 'atrasada · ' : i.tipo === 'fatura' ? 'cartão · ' : ''}${quando(i)}${chegou ? ' · conta do mês que vem' : ''}`}
           </small></span>
           {i.tipo === 'fixo'
