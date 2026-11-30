@@ -150,9 +150,20 @@ export function acharBeneficiario(texto: string) {
   const i = plano.search(/benefici[aá]rio|cedente/i)
   const trecho = i >= 0 ? plano.slice(i, i + 220) : ''
   const doc = (trecho.match(/\d{2}\.?\d{3}\.?\d{3}\/?\d{4}-?\d{2}/) ?? plano.match(/\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}/))?.[0] ?? null
-  const nome = trecho.replace(/^(benefici[aá]rio|cedente)( final)?\s*[:\-]?\s*/i, '').split(/ (CNPJ|CPF|Ag[eê]ncia|Endere|Nosso|\d{2}\.\d{3})/i)[0].trim().slice(0, 60).replace(/[\s\-–:,.]+$/, '')
+  // Tira os rótulos do começo ("Beneficiário", "Agência/Código do Beneficiário", "Nome do beneficiário"...).
+  let resto = trecho
+  for (let i = 0; i < 4; i++) resto = resto.replace(/^(benefici[aá]rio( final)?|cedente|ag[eê]ncia\s*\/\s*c[oó]digo\s+(do\s+)?(benefici[aá]rio|cedente)|nome(\s+do)?(\s+benefici[aá]rio)?|raz[aã]o social)\s*[:\-]?\s*/i, '')
+  const nome = resto.split(/ (CNPJ|CPF|Ag[eê]ncia|Endere|Nosso|Venc|Data|\d{2}\.\d{3}|\d{4})/i)[0].trim().slice(0, 60).replace(/[\s\-–:,.]+$/, '')
   return { nome: nome.length >= 3 ? nome : null, doc: doc ? so(doc) : null }
 }
+// Fatura de cartão: nome curto do emissor pelo beneficiário (ex.: "PORTOSEG SA CRED FIN INV" → "Porto Seguro").
+const EMISSORES: [RegExp, string][] = [[/portoseg|porto seguro/i, 'Porto Seguro'], [/nu pagamentos|nubank/i, 'Nubank'], [/ita[uú]/i, 'Itaú'], [/\binter\b/i, 'Inter'],
+  [/santander/i, 'Santander'], [/bradesco|bradescard/i, 'Bradesco'], [/caixa/i, 'Caixa'], [/banco do brasil|\bbb\b/i, 'Banco do Brasil'], [/\bc6\b/i, 'C6'], [/\bxp\b/i, 'XP'],
+  [/btg/i, 'BTG'], [/mercado pago/i, 'Mercado Pago'], [/picpay/i, 'PicPay'], [/sicredi/i, 'Sicredi'], [/sicoob/i, 'Sicoob'], [/renner|realize/i, 'Renner'], [/carrefour/i, 'Carrefour']]
+export function emissorCartao(t: string) { return EMISSORES.find(([re]) => re.test(t))?.[1] ?? null }
+export const pareceFaturaCartao = (assunto: string, texto: string) =>
+  (/fatura/i.test(assunto) && /cart[aã]o|cr[eé]dito/i.test(`${assunto} ${texto}`)) || /fatura do cart[aã]o|cart[aã]o de cr[eé]dito/i.test(texto)
+
 export function acharPix(texto: string) {
   const m = texto.replace(/\s+/g, '').match(/000201[0-9A-Za-z.\-_@:/*]{20,500}?6304[0-9A-F]{4}/)
   return m?.[0] ?? null
@@ -418,7 +429,9 @@ Deno.serve(async (req) => {
         const textoTudo = `${textoUsado}\n${corpoTxt}`
         const ben = acharBeneficiario(textoTudo)
         const assunto = (email.subject ?? '').replace(/^\s*((fwd?|enc|res|re|tr)\s*:\s*)+/i, '').trim()
-        const descricao = (ben.nome ?? assunto ?? 'Boleto').slice(0, 60) || 'Boleto'
+        // Fatura de cartão: "Fatura cartão Porto Seguro" em vez do nome da financeira.
+        const emissor = pareceFaturaCartao(assunto, textoTudo) ? (emissorCartao(ben.nome ?? '') ?? emissorCartao(assunto) ?? emissorCartao(textoTudo.slice(0, 3000))) : null
+        const descricao = (emissor ? `Fatura cartão ${emissor}` : ben.nome ?? assunto ?? 'Boleto').slice(0, 60) || 'Boleto'
         // Conta de consumo (água, luz, gás) sem a palavra "vencimento" legível: usa o dia de vencimento
         // das contas anteriores da mesma matrícula para achar a data certa no documento.
         let anterior: { vencimento: string; categoria_id: string | null; descricao: string } | null = null
