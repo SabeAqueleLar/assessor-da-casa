@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { avisar } from '../lib/aviso'
 import { supabase, brl } from '../lib/supabase'
 import type { Base } from '../lib/dados'
 import { enviarAnexo, fmtData, hoje, numero } from '../lib/dados'
@@ -39,7 +40,23 @@ export function situacaoVenc(v: Venc, hj = hoje()) {
   return { rotulo: `Vence ${fmtData(v.vencimento)}`, classe: 'mut' }
 }
 
-export default function Vencimentos({ base, onMudou, novaFixa }: { base: Base; onMudou: () => void; novaFixa?: boolean }) {
+export default function Vencimentos({ base, onMudou, novaFixa, recarregarBase }: { base: Base; onMudou: () => void; novaFixa?: boolean; recarregarBase?: () => void }) {
+  // Contas do mês: categorias do grupo Custos fixos que aparecem todo mês em A pagar.
+  const gruposFixos = base.grupos.filter((g) => /custos? fixos?/i.test(g.nome)).map((g) => g.id)
+  const doGrupo = base.categorias.filter((c) => c.tipo === 'despesa' && c.grupo_id && gruposFixos.includes(c.grupo_id)).sort((a, b) => a.nome.localeCompare(b.nome))
+  const mensais = doGrupo.filter((c) => c.conta_mensal !== false)
+  const foraDasFixas = doGrupo.filter((c) => c.conta_mensal === false)
+  const [editCat, setEditCat] = useState<{ id: string; nome: string; grupo_id: string } | null>(null)
+  const [confirmaCat, setConfirmaCat] = useState<string | null>(null)
+  async function mudarCat(id: string, dados: Record<string, unknown>, msg: string) {
+    const { error } = await supabase.from('categorias').update(dados).eq('id', id)
+    if (error) { setErro('Não foi possível salvar. Tente de novo.'); return }
+    setEditCat(null); setConfirmaCat(null); avisar(msg); recarregarBase?.(); onMudou()
+  }
+  async function excluirCat(id: string, nome: string) {
+    // Some da lista e do orçamento; lançamentos antigos mantêm a categoria (dá para restaurar pela Lixeira).
+    await mudarCat(id, { excluido_em: new Date().toISOString() }, `${nome} excluída (dá para restaurar na Lixeira)`)
+  }
   const [fixas, setFixas] = useState<Fixa[]>([])
   const [verFixas, setVerFixas] = useState(!!novaFixa)
   const [formFixa, setFormFixa] = useState<typeof vazioFixa | null>(novaFixa ? { ...vazioFixa } : null)
@@ -135,7 +152,7 @@ export default function Vencimentos({ base, onMudou, novaFixa }: { base: Base; o
     <div className="ferramentas">
       <div className="linha">
         {!avulso && <button className="sec" onClick={() => { setAvulso({ ...vazioAvulso, arquivo: null }); setErro('') }}>+ Conta avulsa</button>}
-        <button className="sec" onClick={() => setVerFixas(!verFixas)}>{verFixas ? 'Fechar contas fixas' : `Contas fixas (${fixas.length})`}</button>
+        <button className="sec" onClick={() => setVerFixas(!verFixas)}>{verFixas ? 'Fechar contas fixas' : `Contas fixas (${mensais.length + fixas.length})`}</button>
         <button className="sec" disabled={buscando} onClick={buscarEmails}>{buscando ? 'Lendo e-mails…' : 'Buscar no e-mail'}</button>
       </div>
       {msgEmail && <p className="mut sm">{msgEmail}</p>}
@@ -166,6 +183,40 @@ export default function Vencimentos({ base, onMudou, novaFixa }: { base: Base; o
       <div className="sub">
         {verFixas && (
           <>
+            <h3 className="sm">Contas do mês</h3>
+            <p className="mut sm">Aparecem todo mês em A pagar para você informar valor e vencimento.</p>
+            <ul className="itens">
+              {mensais.map((c) => (
+                <li key={c.id} className="coluna">
+                  {editCat?.id === c.id ? (
+                    <div className="form bloco">
+                      <label>Nome<input value={editCat.nome} onChange={(e) => setEditCat({ ...editCat, nome: e.target.value })} /></label>
+                      <label>Grupo do orçamento<select value={editCat.grupo_id} onChange={(e) => setEditCat({ ...editCat, grupo_id: e.target.value })}>{base.grupos.map((g) => <option key={g.id} value={g.id}>{g.nome}</option>)}</select></label>
+                      {!gruposFixos.includes(editCat.grupo_id) && <p className="dica">Fora de Custos fixos, ela deixa de aparecer em A pagar.</p>}
+                      <div className="linha">
+                        <button className="pri" disabled={!editCat.nome.trim()} onClick={() => mudarCat(c.id, { nome: editCat.nome.trim(), grupo_id: editCat.grupo_id }, 'Conta fixa atualizada')}>Salvar</button>
+                        <button className="sec" onClick={() => setEditCat(null)}>Cancelar</button>
+                      </div>
+                    </div>
+                  ) : <>
+                    <div className="linha-item"><div className="item-txt"><strong>{c.nome}</strong></div></div>
+                    <div className="linha acoes-item">
+                      <button className="link" onClick={() => { setEditCat({ id: c.id, nome: c.nome, grupo_id: c.grupo_id ?? '' }); setConfirmaCat(null) }}>Editar</button>
+                      <button className="link" onClick={() => mudarCat(c.id, { conta_mensal: false }, `${c.nome} saiu das contas fixas`)}>Tirar das contas fixas</button>
+                      {confirmaCat === c.id
+                        ? <button className="link perigo-txt" onClick={() => excluirCat(c.id, c.nome)}>Confirmar exclusão</button>
+                        : <button className="link" onClick={() => setConfirmaCat(c.id)}>Excluir</button>}
+                    </div>
+                    {confirmaCat === c.id && <p className="mut sm">Excluir tira {c.nome} também do orçamento. Para só parar de aparecer em A pagar, use "Tirar das contas fixas".</p>}
+                  </>}
+                </li>
+              ))}
+            </ul>
+            {foraDasFixas.length > 0 && <>
+              <p className="mut sm">Fora das contas fixas (seguem no orçamento): {foraDasFixas.map((c, i) => <span key={c.id}>{i ? ' · ' : ''}{c.nome} <button className="link" onClick={() => mudarCat(c.id, { conta_mensal: true }, `${c.nome} voltou para as contas fixas`)}>voltar</button></span>)}</p>
+            </>}
+            <h3 className="sm">Com valor e dia fixos</h3>
+            <p className="mut sm">Contas que se repetem com o mesmo valor e dia: entram sozinhas em A pagar.</p>
             {!formFixa && <button className="sec" onClick={() => { setFormFixa({ ...vazioFixa }); setErro('') }}>+ Conta fixa</button>}
             {formFixa && (
               <form className="form bloco" onSubmit={salvarFixa}>

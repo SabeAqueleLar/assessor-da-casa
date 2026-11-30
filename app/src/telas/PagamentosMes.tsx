@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import FormaPagamento from './FormaPagamento'
+import { avisar } from '../lib/aviso'
 import { supabase, brl } from '../lib/supabase'
 import type { Base } from '../lib/dados'
 import { fmtData, hoje, numero } from '../lib/dados'
@@ -15,7 +16,13 @@ type Informar = { categoria_id: string; nome: string; valor: string; vencimento:
 const mesNome = (iso: string) => MESES[Number(iso.slice(5, 7)) - 1].toLowerCase()
 
 // Visão do mês: tudo o que vence no mês (contas e faturas de cartão), o que já foi pago e o que falta.
-export default function PagamentosMes({ base, onVerCartoes, abrirFixas }: { base: Base; onVerCartoes?: () => void; abrirFixas?: boolean }) {
+export default function PagamentosMes({ base, recarregarBase, onVerCartoes, abrirFixas }: { base: Base; recarregarBase?: () => void; onVerCartoes?: () => void; abrirFixas?: boolean }) {
+  const [menuFixo, setMenuFixo] = useState<string | null>(null)
+  // Tira uma categoria das contas fixas do mês (continua no orçamento, só deixa de aparecer em A pagar).
+  async function tirarDasFixas(categoriaId: string, nome: string) {
+    await supabase.from('categorias').update({ conta_mensal: false }).eq('id', categoriaId)
+    setMenuFixo(null); avisar(`${nome} saiu das contas fixas`); recarregarBase?.(); carregar()
+  }
   const [mes, setMes] = useState(() => hoje().slice(0, 7))
   const [itens, setItens] = useState<Item[]>([])
   const [filtro, setFiltro] = useState<'mes' | 'atrasadas' | 'pagas'>('mes')
@@ -169,9 +176,15 @@ export default function PagamentosMes({ base, onVerCartoes, abrirFixas }: { base
               : `${i.atraso ? 'atrasada · ' : i.tipo === 'fatura' ? 'cartão · ' : ''}${quando(i)}${chegou ? ' · conta do mês que vem' : ''}`}
           </small></span>
           {i.tipo === 'fixo'
-            ? <button className="btn-acao leve" onClick={() => abrirInformar(i)}>Informar</button>
+            ? <span className="venc-botoes"><button className="btn-acao leve" onClick={() => abrirInformar(i)}>Informar</button>
+                <button type="button" className="icone-acao" aria-label="Mais ações" aria-expanded={menuFixo === i.id} onClick={() => setMenuFixo(menuFixo === i.id ? null : i.id)}>
+                  <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="12" cy="19" r="1.8" /></svg>
+                </button></span>
             : <span className="pm-valor">{i.valor != null ? brl(i.valor) : '—'}</span>}
         </div>
+        {menuFixo === i.id && i.categoria_id && <div className="menu-acoes" role="menu">
+          <button type="button" role="menuitem" onClick={() => tirarDasFixas(i.categoria_id!, i.nome)}>Tirar das contas fixas</button>
+        </div>}
         {i.venc && <div className="pm-acoes"><AcoesVenc v={i.venc} fixa={fixaDe(i.venc)} base={base} onMudou={carregar} /></div>}
         {i.tipo === 'fatura' && !i.pago && onVerCartoes && <div className="pm-acoes"><div className="venc-linha"><span className="forma-info sm"><span className="etq">Cartão</span></span><button className="btn-acao leve" onClick={onVerCartoes}>Ver fatura</button></div></div>}
       </>}
@@ -205,7 +218,7 @@ export default function PagamentosMes({ base, onVerCartoes, abrirFixas }: { base
       </ul>
       <div className="sub">
         <button className="link" onClick={() => setVerFerramentas(!verFerramentas)} aria-expanded={verFerramentas}>{verFerramentas ? 'Fechar' : 'Conta avulsa, contas fixas e boletos por e-mail'}</button>
-        {verFerramentas && <Vencimentos base={base} onMudou={carregar} novaFixa={abrirFixas} />}
+        {verFerramentas && <Vencimentos base={base} onMudou={carregar} novaFixa={abrirFixas} recarregarBase={recarregarBase} />}
       </div>
     </div>
   )

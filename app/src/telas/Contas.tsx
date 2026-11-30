@@ -141,7 +141,7 @@ export default function Contas({ base, recarregarBase, inicial }: { base: Base; 
       <div className="subabas" role="group" aria-label="Seções de Contas">
         {SUBS.map((x) => <button key={x.id} aria-pressed={sub === x.id} className={sub === x.id ? 'on' : ''} onClick={() => setSub(x.id)}>{x.nome}</button>)}
       </div>
-      {sub === 'pagar' && <PagamentosMes base={base} onVerCartoes={() => setSub('cartoes')} abrirFixas={inicial === 'fixas'} />}
+      {sub === 'pagar' && <PagamentosMes base={base} recarregarBase={recarregarBase} onVerCartoes={() => setSub('cartoes')} abrirFixas={inicial === 'fixas'} />}
 
       {sub === 'bancos' && <div className="cartao">
         <div className="cab"><h2>Contas bancárias</h2>
