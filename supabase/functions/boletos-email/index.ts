@@ -442,7 +442,11 @@ Deno.serve(async (req) => {
         }
         const datasTexto = [...textoTudo.matchAll(/\b(\d{2})\/(\d{2})\/(\d{4})\b/g)].map((m) => `${m[3]}-${m[2]}-${m[1]}`)
         const pelaConta = anterior ? datasTexto.filter((d) => d.slice(8) === anterior!.vencimento.slice(8) && d > anterior!.vencimento).sort()[0] ?? null : null
-        const vencimento = boleto?.vencimento ?? pelaConta ?? acharVencimento(textoTudo)
+        // Data impressa no boleto vale mais que a do código de barras quando as duas diferem pouco
+        // (ex.: fatura de cartão com vencimento 16/11 e código gerado para 01/12).
+        const impresso = textoUsado ? acharVencimento(textoUsado) : null
+        const pertoDoCodigo = (d: string | null) => !!d && !!boleto?.vencimento && Math.abs(Date.parse(d) - Date.parse(boleto.vencimento)) <= 40 * 864e5
+        const vencimento = (boleto?.tipo === 'bancario' && pertoDoCodigo(impresso) ? impresso : null) ?? boleto?.vencimento ?? pelaConta ?? acharVencimento(textoTudo)
         const pix = acharPix(textoTudo)
         const alertas: string[] = []
         if (!boleto) alertas.push(pdfs.length ? 'Não consegui ler o código do boleto: o PDF tem senha ou é imagem. Abra o boleto anexado e confira valor e código.' : 'O e-mail não trouxe o código do boleto nem o PDF. Baixe a fatura pelo link do e-mail e encaminhe o PDF, ou cole o código em Editar.')
