@@ -1,7 +1,7 @@
 import { supabase } from './supabase'
 
 export type Grupo = { id: string; nome: string; pct_principal: number; pct_alternativa: number; pct_personalizada: number | null; ordem: number }
-export type Categoria = { id: string; nome: string; grupo_id: string | null; tipo: 'despesa' | 'receita'; limite: number | null; conta_mensal?: boolean }
+export type Categoria = { id: string; nome: string; grupo_id: string | null; tipo: 'despesa' | 'receita'; limite: number | null; conta_mensal?: boolean; essencial?: boolean }
 export type Conta = { id: string; banco: string; apelido: string; titular: string; tipo: string; final4: string | null; saldo_inicial: number; data_saldo: string }
 export type Cartao = { id: string; titular: string; banco: string; apelido: string; final4: string | null; dia_vencimento: number; dia_fechamento: number | null; limite?: number | null; juros_rotativo_am?: number | null }
 export type Regra = { id: string; padrao: string; tipo_match: 'contem' | 'igual'; categoria_id: string; tipo_lancamento: string | null }

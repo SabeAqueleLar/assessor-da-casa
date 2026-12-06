@@ -495,3 +495,20 @@ input[type=checkbox] { accent-color: var(--green); width: 20px; height: 20px; mi
 .salario .valor small { font-size: 12px; font-weight: 500; margin-left: 2px; }
 .salario .pagamento .linha-item { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
 .salario .pagamento .acoes-item { margin-top: 0; }
+
+/* A pagar: atrasadas à parte, contas do mês juntas, pagas recolhidas. */
+.pm-falta { display: grid; gap: 2px; margin: 10px 0 8px; }
+.pm-falta > strong { font-family: var(--titulo); font-size: 26px; }
+.pm-bloco-atraso { margin: 8px 0 4px; padding: 10px; border-radius: 14px; background: var(--red-soft); border: 1px solid rgba(229,72,77,.45); }
+.pm-bloco-atraso h3, .pm-sub-tit { margin: 4px 2px 6px; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--mut); }
+.pm-bloco-atraso h3 { color: #FF8A8D; }
+.pm-sub-tit { margin-top: 14px; }
+.pm-pagas { width: 100%; min-height: 44px; display: flex; justify-content: space-between; gap: 8px; align-items: center; margin-top: 8px; padding: 0 12px; border-radius: 12px; border: 1px solid var(--line); background: transparent; color: var(--mut); font-size: 13px; text-align: left; }
+.selo-ess, .selo-op { display: inline-block; margin-left: 4px; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 600; vertical-align: 1px; }
+.selo-ess { background: var(--green-soft); color: var(--green); }
+.selo-op { background: var(--fill-2); color: var(--mut); }
+.segmento.mini { flex: none; } .segmento.mini button { min-height: 36px; padding: 0 10px; font-size: 12px; }
+.fixas-split { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 6px 0 2px; }
+.fixas-split > div { display: grid; gap: 4px; padding: 8px 10px; border-radius: 10px; background: var(--fill); }
+.fixas-split > div .selo-ess, .fixas-split > div .selo-op { margin: 0; justify-self: start; }
+.fixas-split p { grid-column: 1 / -1; margin: 2px 0 0; }

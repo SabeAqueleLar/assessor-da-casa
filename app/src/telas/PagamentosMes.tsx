@@ -25,7 +25,7 @@ export default function PagamentosMes({ base, recarregarBase, onVerCartoes, abri
   }
   const [mes, setMes] = useState(() => hoje().slice(0, 7))
   const [itens, setItens] = useState<Item[]>([])
-  const [filtro, setFiltro] = useState<'mes' | 'atrasadas' | 'pagas'>('mes')
+  const [verPagas, setVerPagas] = useState(false)
   const [fixas, setFixas] = useState<FixaResumo[]>([])
   const [verFerramentas, setVerFerramentas] = useState(!!abrirFixas)
   const [informar, setInformar] = useState<Informar | null>(null)
@@ -58,10 +58,10 @@ export default function PagamentosMes({ base, recarregarBase, onVerCartoes, abri
     setFixas((fx.data ?? []) as FixaResumo[])
     const chegaram = (vp.data ?? []).filter((x) => x.criado_em && x.criado_em.slice(0, 10) <= fim)
     // Conta que vence no mês seguinte fica só na página daquele mês, mesmo que já tenha chegado.
-    const lista: Item[] = (v.data ?? []).map((x) => ({ id: x.id, nome: x.descricao, valor: x.valor != null ? Number(x.valor) : null, vencimento: x.vencimento, pago: x.status === 'paga', pago_em: x.pago_em, tipo: 'conta', venc: x as Venc }))
+    const lista: Item[] = (v.data ?? []).map((x) => ({ id: x.id, nome: x.descricao, valor: x.valor != null ? Number(x.valor) : null, vencimento: x.vencimento, pago: x.status === 'paga', pago_em: x.pago_em, tipo: 'conta', categoria_id: x.categoria_id ?? undefined, venc: x as Venc }))
     for (const x of atr.data ?? []) {
       if (x.status === 'paga' && !(x.pago_em && x.pago_em >= `${mes}-01` && x.pago_em <= fim)) continue
-      lista.push({ id: x.id, nome: `${x.descricao} · ${mesNome(x.vencimento)}`, valor: x.valor != null ? Number(x.valor) : null, vencimento: x.vencimento, pago: x.status === 'paga', pago_em: x.pago_em, tipo: 'conta', atraso: true, venc: x as Venc })
+      lista.push({ id: x.id, nome: `${x.descricao} · ${mesNome(x.vencimento)}`, valor: x.valor != null ? Number(x.valor) : null, vencimento: x.vencimento, pago: x.status === 'paga', pago_em: x.pago_em, tipo: 'conta', categoria_id: x.categoria_id ?? undefined, atraso: true, venc: x as Venc })
     }
     for (const c of base.cartoes) {
       const fat = faturaDaCompetencia(c, `${mes}-01`)
@@ -80,7 +80,7 @@ export default function PagamentosMes({ base, recarregarBase, onVerCartoes, abri
       const lancs = (g.data ?? []).filter((x) => x.categoria_id === c.id)
       if (lancs.length) {
         const ult = lancs.map((x) => x.data).sort().at(-1)!
-        lista.push({ id: `lanc-${c.id}`, nome: c.nome, valor: lancs.reduce((s, x) => s + Number(x.valor), 0), vencimento: null, pago: true, pago_em: ult, tipo: 'lancado' })
+        lista.push({ id: `lanc-${c.id}`, nome: c.nome, valor: lancs.reduce((s, x) => s + Number(x.valor), 0), vencimento: null, pago: true, pago_em: ult, tipo: 'lancado', categoria_id: c.id })
       } else lista.push({ id: `fixo-${c.id}`, nome: c.nome, valor: null, vencimento: null, pago: false, pago_em: null, tipo: 'fixo', categoria_id: c.id })
     }
     setItens(lista.sort((a, b) => (a.vencimento ?? '9999').localeCompare(b.vencimento ?? '9999') || a.nome.localeCompare(b.nome)))
@@ -124,7 +124,9 @@ export default function PagamentosMes({ base, recarregarBase, onVerCartoes, abri
   const mudar = (k: number) => { const d = new Date(y, m - 1 + k, 1); setMes(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`) }
   const pagas = itens.filter((i) => i.pago)
   const abertas = itens.filter((i) => !i.pago)
-  const atrasadas = abertas.filter((i) => i.vencimento && i.vencimento < hj)
+  // Atrasadas de meses anteriores ficam num bloco à parte; as do mês (mesmo vencidas) seguem na lista do mês.
+  const atrasadas = abertas.filter((i) => i.atraso)
+  const doMes = abertas.filter((i) => !i.atraso)
   const soma = (l: Item[]) => l.reduce((s, i) => s + (i.valor ?? 0), 0)
   const semValor = abertas.filter((i) => i.valor == null).length
   const semInfo = abertas.filter((i) => i.tipo === 'fixo').length
@@ -137,7 +139,8 @@ export default function PagamentosMes({ base, recarregarBase, onVerCartoes, abri
   }
 
   const fixaDe = (vv?: Venc) => fixas.find((f) => f.id === vv?.conta_fixa_id)
-  const visiveis = filtro === 'pagas' ? pagas : filtro === 'atrasadas' ? atrasadas : abertas
+  const catDe = (i: Item) => i.categoria_id ? base.categorias.find((c) => c.id === i.categoria_id) : undefined
+  const selo = (i: Item) => { const c = catDe(i); if (!c || i.tipo === 'fatura') return null; return c.essencial === false ? <span className="selo-op">opcional</span> : <span className="selo-ess">essencial</span> }
   const linha = (i: Item, chegou = false) => (
     <li key={i.id} className={`${i.pago ? 'paga' : dias(i.vencimento) < 0 ? 'atrasada' : dias(i.vencimento) <= 3 ? 'proxima' : ''}${i.tipo === 'fixo' ? ' sem-info' : ''}`}>
       {informar && i.tipo === 'fixo' && informar.categoria_id === i.categoria_id ? (
@@ -170,7 +173,7 @@ export default function PagamentosMes({ base, recarregarBase, onVerCartoes, abri
       ) : <>
         <div className="pm-topo">
           <span className="pm-marca" aria-hidden>{i.pago ? '✓' : '○'}</span>
-          <span className="pm-nome">{i.nome}<small className={i.atraso && !i.pago ? 'erro' : 'mut'}>
+          <span className="pm-nome"><span>{i.nome} {selo(i)}</span><small className={i.atraso && !i.pago ? 'erro' : 'mut'}>
             {i.pago
               ? (i.tipo === 'lancado' ? `lançado${i.pago_em ? ` até ${fmtData(i.pago_em)}` : ''}` : `pago${i.pago_em ? ` em ${fmtData(i.pago_em)}` : ''}${i.tipo === 'conta' && i.vencimento ? ` · vencimento ${fmtData(i.vencimento)}` : ''}`)
               : `${i.atraso ? 'atrasada · ' : i.tipo === 'fatura' ? 'cartão · ' : ''}${quando(i)}${chegou ? ' · conta do mês que vem' : ''}`}
@@ -199,23 +202,31 @@ export default function PagamentosMes({ base, recarregarBase, onVerCartoes, abri
         <button className="sec" onClick={() => mudar(1)} aria-label="Próximo mês">›</button>
       </div>
       {itens.length > 0 && <>
-        <div className="pm-resumo">
-          <div><strong>{pagas.length} de {itens.length}</strong><span className="mut sm">pagas</span></div>
-          <div><strong className="ok">{brl(soma(pagas))}</strong><span className="mut sm">já pago</span></div>
-          <div><strong className={atrasadas.length ? 'erro' : ''}>{brl(soma(abertas))}</strong><span className="mut sm">falta pagar{semValor ? ` (+${semValor} sem valor)` : ''}</span></div>
+        <div className="pm-falta">
+          <span className="mut sm">Falta pagar das contas de {MESES[m - 1].toLowerCase()}</span>
+          <strong>{brl(soma(doMes))}</strong>
+          {atrasadas.length > 0 && <span className="sm">+ atrasadas <strong className="erro">{brl(soma(atrasadas))}</strong></span>}
+          {semValor > 0 && <span className="mut sm">{semValor} conta{semValor > 1 ? 's' : ''} ainda sem valor</span>}
         </div>
         <div className="pm-barra" role="img" aria-label={`${pct}% das contas pagas`}><span style={{ width: `${pct}%` }} /></div>
       </>}
-      <div className="filtros" role="group" aria-label="Filtrar contas">
-        <button aria-pressed={filtro === 'mes'} className={filtro === 'mes' ? 'on' : ''} onClick={() => setFiltro('mes')}>Este mês · {abertas.length}</button>
-        <button aria-pressed={filtro === 'atrasadas'} className={`${filtro === 'atrasadas' ? 'on' : ''}${atrasadas.length ? ' alerta-f' : ''}`} onClick={() => setFiltro('atrasadas')}>Atrasadas · {atrasadas.length}</button>
-        <button aria-pressed={filtro === 'pagas'} className={filtro === 'pagas' ? 'on' : ''} onClick={() => setFiltro('pagas')}>Pagas · {pagas.length}</button>
-      </div>
-      {filtro === 'mes' && semInfo > 0 && <p className="mut sm">{semInfo} custo{semInfo > 1 ? 's' : ''} fixo{semInfo > 1 ? 's' : ''} ainda sem valor e vencimento. Toque em "Informar" quando souber.</p>}
+      {atrasadas.length > 0 && <div className="pm-bloco-atraso">
+        <h3>Atrasadas · de meses anteriores</h3>
+        <ul className="pm-lista">{atrasadas.map((i) => linha(i))}</ul>
+      </div>}
+      <h3 className="pm-sub-tit">Contas de {MESES[m - 1].toLowerCase()}</h3>
+      {semInfo > 0 && <p className="mut sm">Toque em "Informar" quando a conta chegar.</p>}
       <ul className="pm-lista">
-        {visiveis.map((i) => linha(i))}
-        {!visiveis.length && <li className="vazio mut sm">{filtro === 'pagas' ? 'Nenhuma conta paga neste mês ainda.' : filtro === 'atrasadas' ? 'Nenhuma conta atrasada.' : itens.length ? '✓ Tudo pago neste mês.' : 'Nenhuma conta ou fatura vence neste mês.'}</li>}
+        {doMes.map((i) => linha(i))}
+        {!doMes.length && <li className="vazio mut sm">{itens.length ? '✓ Tudo pago neste mês.' : 'Nenhuma conta ou fatura vence neste mês.'}</li>}
       </ul>
+      {pagas.length > 0 && <>
+        <button className="pm-pagas" onClick={() => setVerPagas(!verPagas)} aria-expanded={verPagas}>
+          <span>Pagas ({pagas.length}) · {pagas.slice(0, 3).map((i) => i.nome.split(' · ')[0]).join(', ')}{pagas.length > 3 ? '…' : ''}</span>
+          <span>{brl(soma(pagas))} {verPagas ? '▾' : '›'}</span>
+        </button>
+        {verPagas && <ul className="pm-lista">{pagas.map((i) => linha(i))}</ul>}
+      </>}
       <div className="sub">
         <button className="link" onClick={() => setVerFerramentas(!verFerramentas)} aria-expanded={verFerramentas}>{verFerramentas ? 'Fechar' : 'Conta avulsa, contas fixas e boletos por e-mail'}</button>
         {verFerramentas && <Vencimentos base={base} onMudou={carregar} novaFixa={abrirFixas} recarregarBase={recarregarBase} />}

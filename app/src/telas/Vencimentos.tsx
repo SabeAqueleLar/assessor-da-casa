@@ -184,7 +184,7 @@ export default function Vencimentos({ base, onMudou, novaFixa, recarregarBase }:
         {verFixas && (
           <>
             <h3 className="sm">Contas do mês</h3>
-            <p className="mut sm">Aparecem todo mês em A pagar para você informar valor e vencimento.</p>
+            <p className="mut sm">Aparecem todo mês em A pagar para você informar valor e vencimento. Essenciais não podem deixar de ser pagas; opcionais dá para adiar ou cortar no aperto.</p>
             <ul className="itens">
               {mensais.map((c) => (
                 <li key={c.id} className="coluna">
@@ -199,7 +199,12 @@ export default function Vencimentos({ base, onMudou, novaFixa, recarregarBase }:
                       </div>
                     </div>
                   ) : <>
-                    <div className="linha-item"><div className="item-txt"><strong>{c.nome}</strong></div></div>
+                    <div className="linha-item"><div className="item-txt"><strong>{c.nome}</strong>
+                      <span className="mut sm">{c.essencial === false ? 'Opcional · dá para adiar ou cortar no aperto' : 'Essencial · não pode deixar de ser paga'}</span></div>
+                      <div className="segmento duas-op mini" role="radiogroup" aria-label={`${c.nome}: essencial ou opcional`}>
+                        <button type="button" role="radio" aria-checked={c.essencial !== false} className={c.essencial !== false ? 'on' : ''} onClick={() => c.essencial === false && mudarCat(c.id, { essencial: true }, `${c.nome} agora é essencial`)}>Essencial</button>
+                        <button type="button" role="radio" aria-checked={c.essencial === false} className={c.essencial === false ? 'on' : ''} onClick={() => c.essencial !== false && mudarCat(c.id, { essencial: false }, `${c.nome} agora é opcional`)}>Opcional</button>
+                      </div></div>
                     <div className="linha acoes-item">
                       <button className="link" onClick={() => { setEditCat({ id: c.id, nome: c.nome, grupo_id: c.grupo_id ?? '' }); setConfirmaCat(null) }}>Editar</button>
                       <button className="link" onClick={() => mudarCat(c.id, { conta_mensal: false }, `${c.nome} saiu das contas fixas`)}>Tirar das contas fixas</button>

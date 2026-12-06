@@ -449,6 +449,20 @@ export default function Orcamento({ base, recarregarBase, irPara }: { base: Base
               )}
               <Comparativo {...comparativo(g.cats.map((c) => c.id), g.projecao)} mesAtual={mesAtual} nomeMesAnt={nomeMesAnt} nMeses={mesesComDados.length} />
               <Barra gasto={g.gasto} meta={g.meta} projecao={g.projecao} ritmo={mesAtual ? ritmo : 1} />
+              {/custos? fixos?/i.test(g.nome) && (() => {
+                // Contas fixas do mês divididas em essenciais (não podem deixar de ser pagas) e opcionais (dá para adiar no aperto).
+                const fixas = g.cats.filter((c) => c.conta_mensal !== false)
+                const ess = r2(fixas.filter((c) => c.essencial !== false).reduce((s2, c) => s2 + projCat(c.id), 0))
+                const opc = r2(fixas.filter((c) => c.essencial === false).reduce((s2, c) => s2 + projCat(c.id), 0))
+                if (!ess && !opc) return null
+                return (
+                  <div className="fixas-split">
+                    <div><span className="selo-ess">Fixas essenciais</span><strong>{brl(ess)}</strong></div>
+                    <div><span className="selo-op">Fixas opcionais</span><strong>{brl(opc)}</strong></div>
+                    {renda > 0 && <p className={`sm ${renda >= ess ? 'mut' : 'erro'}`}>{renda >= ess ? `A renda cobre as essenciais e ainda sobram ${brl(renda - ess)}.` : `As essenciais passam da renda em ${brl(ess - renda)}.`}</p>}
+                  </div>
+                )
+              })()}
               {(aberto === g.id || editando || (aberto === null && g.risco > 1)) && (
                 <ul className="cats">
                   {[...g.cats].sort((a, b) => risco(projCat(b.id), Number(b.limite ?? 0)) - risco(projCat(a.id), Number(a.limite ?? 0)) || projCat(b.id) - projCat(a.id)).map((c) => {
