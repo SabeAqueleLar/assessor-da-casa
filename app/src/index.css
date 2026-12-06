@@ -674,3 +674,26 @@ h1, h2 { font-family: 'Inter', system-ui, sans-serif; font-weight: 600; }
 .pm-lista .btn-acao.leve { background: none; border: 0; color: #7EE3A6; font-weight: 500; padding: 0 4px; }
 .pm-lista .icone-acao { color: var(--mut); }
 .btn-acao { font-weight: 600; border-radius: 22px; }
+
+/* ---------- Ajuste fino: fundo mais suave e linhas finas ---------- */
+:root { --bg: #212428; --card: #282C30; --suave: #282C30; --line: rgba(255,255,255,.08); --sep: rgba(255,255,255,.045); }
+html, body { background: var(--bg); }
+.topo { background: rgba(33,36,40,.95); }
+.abas { background: rgba(33,36,40,.97); box-shadow: 0 -0.5px 0 rgba(255,255,255,.06); }
+.ir-linha, .pm-lista li, .limpo .grupos > li { border-bottom-width: 0.5px; }
+.limpo .cartao + .cartao { border-top-width: 0.5px; }
+.ir-grupo, .pm-etapa .pm-lista, .pm-pagas { background: var(--suave); box-shadow: inset 0 0 0 0.5px rgba(255,255,255,.04); }
+.pm-lista .pm-marca { border-width: 1.2px; }
+.composer { background: linear-gradient(180deg, transparent, var(--bg) 30%); }
+.composer .barra-msg textarea, .composer .clipe { background: #2B2F33; }
+.limpo .barra { height: 4px; border-radius: 2px; background: rgba(255,255,255,.07); margin: 6px 0; }
+.limpo .barra .proj, .limpo .barra .real { border-radius: 2px; }
+.limpo .barra .proj { background: rgba(126,227,166,.2); }
+.limpo .barra .real, .limpo .barra .real.verde { background: #7EE3A6; }
+.limpo .barra .real.amarelo { background: #E8B04F; }
+.limpo .barra .real.vermelho { background: #F07A7E; }
+.limpo .barra .meta { top: -3px; bottom: -3px; width: 1.5px; margin-left: -.75px; background: rgba(232,236,239,.7); }
+.limpo .barra .ritmo { top: -3px; bottom: -3px; border-left: 1px dashed rgba(139,148,156,.7); }
+.limpo .cartao > .cab h2 { font-size: 15px; font-weight: 500; }
+.limpo .passo-abrir strong { font-weight: 500; }
+.limpo .passo-cont { border-width: 1.2px; }
