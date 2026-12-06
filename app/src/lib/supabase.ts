@@ -10,3 +10,6 @@ export const supabase = createClient(url, chave, {
 
 export const brl = (n: number | null | undefined) =>
   (Number(n) || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
+// Valor sem "R$", para listas (o símbolo fica só nos números principais).
+export const num = (n: number | null | undefined) =>
+  (Number(n) || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })

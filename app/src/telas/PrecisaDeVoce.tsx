@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { supabase, brl } from '../lib/supabase'
+import { supabase, brl, num } from '../lib/supabase'
 import type { Base } from '../lib/dados'
 import { fmtData, hoje } from '../lib/dados'
 import { usePlano } from './PlanoVale'
@@ -48,37 +48,42 @@ export default function PrecisaDeVoce({ base, onIr }: { base: Base; onIr: (sub: 
     <div className="inicio-resumo">
       {e && c && livre != null && (
         <section className="ir-hero">
-          <span className="mut sm">Livre para gastar até dia {e.fim}</span>
+          <span className="mut sm">Livre até dia {e.fim}</span>
           <strong className={c.sobra < 0 ? 'erro' : ''}>{c.sobra < 0 ? `−${brl(-c.sobra)}` : brl(livre)}</strong>
           <p className="sm">
             {c.sobra < 0 ? `As contas até dia ${e.fim} passam do que entrou. `
-              : c.guardar > 0 ? `O que sobrou do ${e.nome.toLowerCase()} (${brl(c.guardar)}) fica guardado para as contas do dia ${prox ? Number(prox.data.slice(8, 10)) : ''}. `
+              : c.guardar > 0 ? `${brl(c.guardar)} guardados para as contas do dia ${prox ? Number(prox.data.slice(8, 10)) : ''}. `
               : 'Já descontadas as contas até lá. '}
-            <button className="link" onClick={() => onIr('pagar')}>Ver o plano</button>
+            <button className="link" onClick={() => onIr('pagar')}>Ver plano</button>
           </p>
         </section>
       )}
       {itens.length > 0 && (
         <section className="ir-bloco">
           <h2>Pede atenção</h2>
-          {visiveis.map((i) => (
-            <button key={i.id} className="ir-linha" onClick={() => onIr(i.ir)}>
-              <span><strong>{i.titulo}</strong><small className={i.tom === 'vermelho' ? 'erro' : i.tom === 'ambar' ? 'aviso-txt' : 'mut'}>{i.texto}</small></span>
-              <span>{i.valor != null ? brl(i.valor) : ''}</span>
-            </button>
-          ))}
+          <div className="ir-grupo">
+            {visiveis.map((i) => (
+              <button key={i.id} className="ir-linha" onClick={() => onIr(i.ir)}>
+                <i className={`ponto ${i.tom}`} aria-hidden="true" />
+                <span><span>{i.titulo}</span><small className="mut">{i.texto}</small></span>
+                <span className="ir-valor">{i.valor != null ? num(i.valor) : ''}</span>
+              </button>
+            ))}
+          </div>
           {itens.length > 3 && <button className="link" onClick={() => setAberto(!aberto)}>{aberto ? 'Mostrar menos' : `Ver mais ${itens.length - 3}`}</button>}
         </section>
       )}
       {ultimos.length > 0 && (
         <section className="ir-bloco">
           <h2>Últimos registros</h2>
+          <div className="ir-grupo">
           {ultimos.map((u) => (
             <div key={u.id} className="ir-linha">
               <span><span>{u.descricao}</span><small className="mut">{u.data === hoje() ? 'Hoje' : fmtData(u.data)}{quem(u.criado_por) ? ` · ${quem(u.criado_por)}` : ''}</small></span>
-              <span>{u.tipo === 'receita' ? '+' : '−'}{brl(u.valor).replace('R$', '').trim()}</span>
+              <span className="ir-valor">{u.tipo === 'receita' ? '+' : ''}{num(u.valor)}</span>
             </div>
           ))}
+          </div>
         </section>
       )}
     </div>

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import FormaPagamento from './FormaPagamento'
 import { avisar } from '../lib/aviso'
-import { supabase, brl } from '../lib/supabase'
+import { supabase, brl, num } from '../lib/supabase'
 import type { Base } from '../lib/dados'
 import { fmtData, hoje, numero } from '../lib/dados'
 import { faturaDaCompetencia, faturaDe } from '../lib/financas'
@@ -182,7 +182,7 @@ export default function PagamentosMes({ base, recarregarBase, onVerCartoes, abri
                 <button type="button" className="icone-acao" aria-label="Mais ações" aria-expanded={menuFixo === i.id} onClick={() => setMenuFixo(menuFixo === i.id ? null : i.id)}>
                   <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="12" cy="19" r="1.8" /></svg>
                 </button></span>
-            : <span className="pm-valor">{i.valor != null ? brl(i.valor) : '—'}</span>}
+            : <span className="pm-valor">{i.valor != null ? num(i.valor) : '—'}</span>}
           {i.tipo !== 'fixo' && !i.pago && (i.venc || i.tipo === 'fatura') && (
             <button type="button" className="pm-abrir" aria-expanded={abertoId === i.id} aria-label={`${abertoId === i.id ? 'Fechar' : 'Pagar ou ver'} ${i.nome}`} onClick={() => setAbertoId(abertoId === i.id ? null : i.id)} />
           )}
@@ -214,7 +214,7 @@ export default function PagamentosMes({ base, recarregarBase, onVerCartoes, abri
           return d == null ? k === plano.etapas.length - 1 : d >= e.inicio && d <= e.fim
         })
         return {
-          chave: `e${k}`, titulo: `Com o ${e.nome.toLowerCase()} de ${fmtData(e.data)}`, sub: `Contas do dia ${e.inicio} ao ${e.fim}`,
+          chave: `e${k}`, titulo: `${e.nome} · ${fmtData(e.data)}`, sub: '',
           renda: e.renda, recebido: (c?.recebidoAntes ?? 0) > 0, itens: doGrupo,
           guardar: c?.guardar ?? 0, sobra: c?.sobra ?? 0, diaProx: prox ? Number(prox.data.slice(8, 10)) : 0,
           // O que falta mesmo guardando aparece na parte seguinte, onde vai faltar.
@@ -235,7 +235,7 @@ export default function PagamentosMes({ base, recarregarBase, onVerCartoes, abri
         <div className="pm-falta">
           <span className="mut sm">Falta pagar em {MESES[m - 1].toLowerCase()}</span>
           <strong>{brl(soma(abertas))}</strong>
-          <span className="mut sm">{[atrasadas.length ? `Inclui ${brl(soma(atrasadas))} de atrasadas` : '', semValor ? `${semValor} conta${semValor > 1 ? 's' : ''} ainda sem valor` : ''].filter(Boolean).join(' · ') || (abertas.length ? '' : '✓ Tudo pago neste mês')}</span>
+          <span className="mut sm">{[atrasadas.length ? `Inclui ${num(soma(atrasadas))} de atrasadas` : '', semValor ? `${semValor} conta${semValor > 1 ? 's' : ''} ainda sem valor` : ''].filter(Boolean).join(' · ') || (abertas.length ? '' : '✓ Tudo pago neste mês')}</span>
         </div>
       )}
       {grupos.map((g, gi) => {
@@ -243,7 +243,7 @@ export default function PagamentosMes({ base, recarregarBase, onVerCartoes, abri
         const abertasG = g.itens.filter((i) => !i.pago)
         return (
           <section key={g.chave} className="pm-etapa">
-            {g.titulo && <div className="pm-etapa-cab"><h3>{g.titulo}</h3>{g.renda != null && <span className="mut sm">{brl(g.renda)}{gi > 0 && g.recebido ? ' + guardado' : ''}</span>}</div>}
+            {g.titulo && <div className="pm-etapa-cab"><h3>{g.titulo}</h3>{g.renda != null && <span className="mut sm">{num(g.renda)}{gi > 0 && g.recebido ? ' + guardado' : ''}</span>}</div>}
             {g.sub && <p className="mut sm pm-etapa-sub">{g.sub}</p>}
             <ul className="pm-lista">
               {abertasG.map((i) => linha(i))}
@@ -253,12 +253,12 @@ export default function PagamentosMes({ base, recarregarBase, onVerCartoes, abri
               <button className="pm-pagas" onClick={() => setVerPagas(verPagas === g.chave ? null : g.chave)} aria-expanded={verPagas === g.chave}>
                 <span className="pm-marca ok" aria-hidden>✓</span>
                 <span className="pm-pagas-txt">{pagasG.map((i) => i.nome.split(' · ')[0]).slice(0, 3).join(', ')}{pagasG.length > 3 ? '…' : ''} já pag{pagasG.length > 1 ? 'os' : 'o'}</span>
-                <span>{brl(soma(pagasG))}</span>
+                <span>{num(soma(pagasG))}</span>
               </button>
               {verPagas === g.chave && <ul className="pm-lista">{pagasG.map((i) => linha(i))}</ul>}
             </>}
-            {g.guardar > 0 && <div className="pm-guardar">Sobram <strong>{brl(g.sobra)}</strong>. Guarde {g.guardar >= g.sobra ? 'tudo' : brl(g.guardar)} para o dia {g.diaProx}.</div>}
-            {g.falta > 0 && <div className="pm-faltando">Mesmo guardando, faltam <strong className="erro">{brl(g.falta)}</strong>.{g.adiar ? ` Adiar ${g.adiar} resolve.` : ''}</div>}
+            {g.guardar > 0 && <p className="pm-nota"><i className="ponto ambar" aria-hidden="true" />Sobram {num(g.sobra)}. Guarde {g.guardar >= g.sobra ? 'tudo' : num(g.guardar)} para o dia {g.diaProx}.</p>}
+            {g.falta > 0 && <p className="pm-nota"><i className="ponto vermelho" aria-hidden="true" />Faltam {num(g.falta)} mesmo guardando.{g.adiar ? ` Adiar ${g.adiar} resolve.` : ''}</p>}
           </section>
         )
       })}
