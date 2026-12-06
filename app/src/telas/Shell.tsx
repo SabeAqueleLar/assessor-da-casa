@@ -8,6 +8,8 @@ import Central from './Central'
 import Mais from './Mais'
 import Mes from './Mes'
 import PrecisaDeVoce from './PrecisaDeVoce'
+import type { Espaco } from '../lib/projetos'
+import { espacoSalvo, salvarEspaco } from '../lib/projetos'
 import Contas from './Contas'
 import type { SubContas } from './Contas'
 import Toast from './Toast'
@@ -32,6 +34,10 @@ export default function Shell({ sessao, onBloquear }: { sessao: Session; onBloqu
     return (a && ANTIGAS[a]) || 'inicio'
   })
   const [base, setBase] = useState<Base | null>(null)
+  const [espaco, setEspaco] = useState<Espaco | null>(null)
+  const [menuEspaco, setMenuEspaco] = useState(false)
+  useEffect(() => { if (base && !espaco) setEspaco(espacoSalvo(base)) }, [base, espaco])
+  const trocarEspaco = (e: Espaco) => { setEspaco(e); salvarEspaco(e); setMenuEspaco(false) }
   const [iaAtiva, setIaAtiva] = useState(false)
   const [erro, setErro] = useState('')
   const [subContas, setSubContas] = useState<{ sub: SubContas } | undefined>(undefined)
@@ -79,7 +85,11 @@ export default function Shell({ sessao, onBloquear }: { sessao: Session; onBloqu
         <div className="ola">
           <img src="/icon-192.png" alt="" width={38} height={38} />
           <div>
-            <small className="mut">Assessor da Casa</small>
+            {base && espaco ? (
+              <button className="espaco-btn" onClick={() => setMenuEspaco(!menuEspaco)} aria-expanded={menuEspaco} aria-haspopup="menu">
+                {espaco.tipo === 'eu' ? 'Meu espaço' : base.projetos.find((p) => p.id === espaco.id)?.nome ?? 'Projeto'} ▾
+              </button>
+            ) : <small className="mut">Assessor da Casa</small>}
             <h1>{nome ? `Olá, ${nome}` : 'Olá'}</h1>
           </div>
         </div>
@@ -90,6 +100,22 @@ export default function Shell({ sessao, onBloquear }: { sessao: Session; onBloqu
           </button>
         </div>
       </header>
+      {menuEspaco && base && (
+        <div className="menu-espaco" role="menu">
+          <small className="mut">PESSOAL</small>
+          <button role="menuitemradio" aria-checked={espaco?.tipo === 'eu'} onClick={() => trocarEspaco({ tipo: 'eu' })}>
+            <strong>Meu espaço</strong><span className="mut sm">Só você vê · tudo o que você registra</span></button>
+          <small className="mut">PROJETOS COMPARTILHADOS</small>
+          {base.projetos.map((p) => {
+            const pessoas = base.projetoMembros.filter((m) => m.projeto_id === p.id).map((m) => base.membros.find((x) => x.user_id === m.user_id)?.nome ?? '').filter(Boolean)
+            return (
+              <button key={p.id} role="menuitemradio" aria-checked={espaco?.tipo === 'projeto' && espaco.id === p.id} onClick={() => trocarEspaco({ tipo: 'projeto', id: p.id })}>
+                <strong>{p.nome}</strong><span className="mut sm">{pessoas.join(' e ')} · {pessoas.length} pessoa{pessoas.length > 1 ? 's' : ''}</span></button>
+            )
+          })}
+          <button className="link" onClick={() => { setMenuEspaco(false); irPara('mais', 'projetos') }}>Projetos e compartilhamento</button>
+        </div>
+      )}
       <main className="conteudo">
         {erro && <p className="erro">{erro}</p>}
         {semAcesso && <p className="erro">Sua conta não está na lista do lar.</p>}
@@ -100,8 +126,8 @@ export default function Shell({ sessao, onBloquear }: { sessao: Session; onBloqu
               <Captura base={base} iaAtiva={iaAtiva} onSalvo={recarregarBase} meuNome={nome} meuId={sessao.user.id} />
             </>}
             {aba === 'contas' && <Contas base={base} recarregarBase={recarregarBase} inicial={subContas?.sub} />}
-            {aba === 'mes' && <Mes base={base} iaAtiva={iaAtiva} recarregarBase={recarregarBase} irPara={irPara} />}
-            {aba === 'mais' && <Mais base={base} recarregarBase={recarregarBase} iaAtiva={iaAtiva} inicial={secaoMais?.secao} />}
+            {aba === 'mes' && espaco && <Mes key={espaco.tipo === 'eu' ? 'eu' : espaco.id} base={base} iaAtiva={iaAtiva} recarregarBase={recarregarBase} irPara={irPara} espaco={espaco} uid={sessao.user.id} meuNome={nome} />}
+            {aba === 'mais' && <Mais base={base} recarregarBase={recarregarBase} iaAtiva={iaAtiva} inicial={secaoMais?.secao} uid={sessao.user.id} />}
           </>
         )}
       </main>

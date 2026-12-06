@@ -5,6 +5,8 @@ import { hoje, numero, provisaoMensal } from '../lib/dados'
 import GruposCategorias from './GruposCategorias'
 import type { Aba } from './Shell'
 import { avisar } from '../lib/aviso'
+import type { Espaco } from '../lib/projetos'
+import { noEspaco, rendaCompartilhada } from '../lib/projetos'
 
 type Versao = 'principal' | 'alternativa' | 'personalizada'
 
@@ -57,7 +59,7 @@ function Comparativo({ atual, anterior, media, mesAtual, nomeMesAnt, nMeses }: {
   )
 }
 
-export default function Orcamento({ base, recarregarBase, irPara }: { base: Base; recarregarBase: () => void; irPara?: (aba: Aba, sub?: string) => void }) {
+export default function Orcamento({ base, recarregarBase, irPara, espaco, uid = '', meuNome = '' }: { base: Base; recarregarBase: () => void; irPara?: (aba: Aba, sub?: string) => void; espaco?: Espaco; uid?: string; meuNome?: string }) {
   const [verLegenda, setVerLegenda] = useState(false)
   const [passosAbertos, setPassosAbertos] = useState(false)
   const [verAtencao, setVerAtencao] = useState(false)
@@ -89,14 +91,17 @@ export default function Orcamento({ base, recarregarBase, irPara }: { base: Base
     const ini3 = new Date(y, m - 4, 1)
     const iniAnt = `${ini3.getFullYear()}-${String(ini3.getMonth() + 1).padStart(2, '0')}-01`
     const [g, r, c, a, v, aj] = await Promise.all([
-      supabase.from('lancamentos').select('categoria_id,valor,data,mes_orcamento,vencimento_id').is('excluido_em', null).eq('tipo', 'despesa')
-        .or('reembolso.is.null,reembolso.neq.reembolsado').eq('mes_orcamento', `${mes}-01`),
-      supabase.from('receitas_previstas').select('id,descricao,pessoa,valor,dia').is('excluido_em', null).eq('tipo', 'regular').eq('ativo', true),
+      noEspaco(supabase.from('lancamentos').select('categoria_id,valor,data,mes_orcamento,vencimento_id').is('excluido_em', null).eq('tipo', 'despesa')
+        .or('reembolso.is.null,reembolso.neq.reembolsado').eq('mes_orcamento', `${mes}-01`), espaco, uid),
+      espaco?.tipo === 'eu'
+        ? supabase.from('receitas_previstas').select('id,descricao,pessoa,valor,dia').is('excluido_em', null).eq('tipo', 'regular').eq('ativo', true).eq('pessoa', meuNome)
+        : espaco ? supabase.from('receitas_previstas').select('id,descricao,pessoa,valor,dia').is('excluido_em', null).eq('tipo', 'regular').eq('ativo', true).eq('projeto_id', espaco.id)
+        : supabase.from('receitas_previstas').select('id,descricao,pessoa,valor,dia').is('excluido_em', null).eq('tipo', 'regular').eq('ativo', true),
       supabase.from('config').select('valor').eq('chave', 'orcamento_versao').maybeSingle(),
-      supabase.from('lancamentos').select('categoria_id,valor,data,mes_orcamento,vencimento_id').is('excluido_em', null).eq('tipo', 'despesa')
-        .or('reembolso.is.null,reembolso.neq.reembolsado').gte('mes_orcamento', iniAnt).lt('mes_orcamento', `${mes}-01`),
+      noEspaco(supabase.from('lancamentos').select('categoria_id,valor,data,mes_orcamento,vencimento_id').is('excluido_em', null).eq('tipo', 'despesa')
+        .or('reembolso.is.null,reembolso.neq.reembolsado').gte('mes_orcamento', iniAnt).lt('mes_orcamento', `${mes}-01`), espaco, uid),
       // Contas atrasadas de meses anteriores entram na projeção do mês atual (contam no mês em que forem pagas).
-      supabase.from('vencimentos').select('categoria_id,valor').is('excluido_em', null).eq('status', 'aberta').gte('vencimento', mes === hoje().slice(0, 7) ? '1900-01-01' : `${mes}-01`).lte('vencimento', `${mes}-${fim}`),
+      noEspaco(supabase.from('vencimentos').select('categoria_id,valor').is('excluido_em', null).eq('status', 'aberta').gte('vencimento', mes === hoje().slice(0, 7) ? '1900-01-01' : `${mes}-01`).lte('vencimento', `${mes}-${fim}`), espaco, uid),
       supabase.from('orcamento_ajustes').select('grupo_id,delta').is('excluido_em', null).eq('competencia', mes),
     ])
     setAjustes(Object.fromEntries((aj.data ?? []).map((x: { grupo_id: string; delta: number }) => [x.grupo_id, Number(x.delta)])))
@@ -106,7 +111,7 @@ export default function Orcamento({ base, recarregarBase, irPara }: { base: Base
     setAnteriores((a.data ?? []) as Gasto[])
     setReceitas((r.data ?? []) as Receita[])
     if (c.data?.valor === 'alternativa' || c.data?.valor === 'personalizada') setVersao(c.data.valor)
-  }, [mes])
+  }, [mes, espaco, uid, meuNome]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { carregar() }, [carregar])
 
@@ -120,7 +125,10 @@ export default function Orcamento({ base, recarregarBase, irPara }: { base: Base
   const projetar = (v: number) => (mesAtual && diasCorridos > 0 ? (v / diasCorridos) * diasMes : v)
 
   const r2 = (n: number) => Math.round(n * 100) / 100
-  const renda = receitas.reduce((s, r) => s + Number(r.valor), 0)
+  // No projeto, cada pessoa entra com a parte da renda que decidiu compartilhar.
+  const renda = espaco?.tipo === 'projeto'
+    ? [...new Set(receitas.map((x) => x.pessoa))].reduce((s, p) => s + rendaCompartilhada(base, espaco.id, p, receitas.filter((x) => x.pessoa === p).reduce((t, x) => t + Number(x.valor), 0)), 0)
+    : receitas.reduce((s, r) => s + Number(r.valor), 0)
 
   const porCategoria = useMemo(() => {
     const mapa: Record<string, number> = {}

@@ -3,6 +3,7 @@ import { Icone } from '../lib/icones'
 import { brl } from '../lib/supabase'
 import type { Base } from '../lib/dados'
 import { fmtData, numero, ORIGENS } from '../lib/dados'
+import { nomeProjeto, projetoPadrao, soEuPadrao } from '../lib/projetos'
 
 // Lançamento mostrado dentro do chat: cada informação é um "chip" que o usuário toca para trocar.
 export type Rascunho = {
@@ -19,6 +20,7 @@ export type Rascunho = {
   duvida: boolean
   anexo_path: string | null
   pago?: boolean | null
+  so_eu?: boolean
 }
 export type LancChat = { r: Rascunho; ids: string[]; estado: 'pendente' | 'salvando' | 'salvo' | 'desfeito'; falta?: string | null; autor?: string; aberta?: boolean; venc?: string; origem?: number; v?: number }
 export type Campo = keyof Rascunho
@@ -66,6 +68,11 @@ export default function CartaoChat({ base, l, onMudar, onDesfazer }: {
   const nomeCat = base.categorias.find((c) => c.id === r.categoria_id)?.nome
   const cartao = base.cartoes.find((c) => c.id === r.cartao_id)
   const ehCartao = r.origem === 'cartao' && r.tipo === 'despesa'
+  // Onde aparece: escolha do lançamento ou, sem escolha, a regra de quem lançou.
+  const autor = l.autor ?? ''
+  const soEu = r.so_eu ?? soEuPadrao(base, autor, r.tipo, r.categoria_id)
+  const projNome = nomeProjeto(base, projetoPadrao(base, autor))
+  const podeMudarOnde = base.projetos.length > 0 && (l.estado === 'pendente' || l.estado === 'salvo') && !l.venc
 
   return (
     <div className={`lanc-chat ${l.estado}`}>
@@ -84,6 +91,10 @@ export default function CartaoChat({ base, l, onMudar, onDesfazer }: {
         <label className="chip"><span>{l.venc ? `vence ${fmtData(r.data)}` : fmtData(r.data)}</span><span className="seta" aria-hidden>▾</span>
           <input type="date" value={r.data} disabled={des} aria-label="Data" onChange={(e) => e.target.value && onMudar('data', e.target.value)} />
         </label>
+        {podeMudarOnde && (
+          <ChipLista rotulo={soEu ? '🔒 Só eu' : `👥 ${projNome}`} valor={soEu ? 'eu' : 'projeto'} desativado={des}
+            opcoes={[{ id: 'projeto', nome: projNome }, { id: 'eu', nome: 'Só eu' }]} onMudar={(v) => onMudar('so_eu', v)} />
+        )}
         {ehCartao && (
           <ChipLista rotulo={cartao ? cartao.apelido : 'Qual cartão?'} valor={r.cartao_id ?? ''} alerta={l.falta === 'cartao'} desativado={des}
             opcoes={base.cartoes.map((c) => ({ id: c.id, nome: `${c.apelido}${c.final4 ? ` ·${c.final4}` : ''}` }))} onMudar={(v) => onMudar('cartao_id', v)} />

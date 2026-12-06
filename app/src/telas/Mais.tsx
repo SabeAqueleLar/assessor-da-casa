@@ -6,6 +6,7 @@ import Reembolsos from './Reembolsos'
 import Sazonais from './Sazonais'
 import Arquivo, { carregarArquivo } from './Arquivo'
 import Remetentes from './Remetentes'
+import Projetos from './Projetos'
 
 const TABELAS_LIXEIRA = ['lancamentos', 'regras', 'contas_bancarias', 'receitas_previstas', 'sazonais', 'cartoes', 'contas_fixas', 'grupos', 'categorias'] as const
 import { ativarPush, desativarPush, enviarTeste, estadoPush } from '../lib/notificacoes'
@@ -13,8 +14,8 @@ import { ativarBio, bioAtivaAqui, bioDisponivel, desativarBio } from '../lib/bio
 
 type ItemLixeira = { tabela: 'lancamentos' | 'regras' | 'contas_bancarias' | 'receitas_previstas' | 'sazonais' | 'cartoes' | 'contas_fixas' | 'grupos' | 'categorias'; id: string; tipo: string; titulo: string; sub: string; excluido_em: string }
 
-type Secao = 'menu' | 'lixeira' | 'regras' | 'reembolsos' | 'sazonais' | 'arquivo'
-export default function Mais({ base, recarregarBase, iaAtiva, inicial }: { base: Base; recarregarBase: () => void; iaAtiva: boolean; inicial?: string }) {
+type Secao = 'menu' | 'lixeira' | 'regras' | 'reembolsos' | 'sazonais' | 'arquivo' | 'projetos'
+export default function Mais({ base, recarregarBase, iaAtiva, inicial, uid: meuId = '' }: { base: Base; recarregarBase: () => void; iaAtiva: boolean; inicial?: string; uid?: string }) {
   const [secao, setSecao] = useState<Secao>((inicial as Secao) ?? 'menu')
   useEffect(() => { if (inicial) setSecao(inicial as Secao) }, [inicial])
   // Contadores do menu: o que está pendente aparece sem precisar abrir.
@@ -135,6 +136,15 @@ export default function Mais({ base, recarregarBase, iaAtiva, inicial }: { base:
     )
   }
 
+  if (secao === 'projetos') {
+    return (
+      <section className="pilha">
+        <button className="link volta" onClick={() => setSecao('menu')}>← Voltar</button>
+        <Projetos base={base} uid={meuId || uid} recarregarBase={recarregarBase} />
+      </section>
+    )
+  }
+
   if (secao === 'reembolsos' || secao === 'sazonais') {
     return (
       <section className="pilha">
@@ -182,6 +192,9 @@ export default function Mais({ base, recarregarBase, iaAtiva, inicial }: { base:
         <button onClick={() => setSecao('lixeira')}><span className="menu-txt">Lixeira{cont ? <small className="mut">{cont.lixeira} ite{cont.lixeira === 1 ? 'm' : 'ns'} para restaurar</small> : null}</span></button>
       </div>
       <h2 className="titulo-secao">Configurações</h2>
+      <div className="cartao menu">
+        <button onClick={() => setSecao('projetos')}><span className="menu-txt">Projetos e compartilhamento<small className="mut">{base.projetos.length} projeto{base.projetos.length === 1 ? '' : 's'} · pessoas e o que cada um leva</small></span></button>
+      </div>
       <Remetentes base={base} />
       <div className="cartao">
         <h2>Notificações</h2>

@@ -35,12 +35,20 @@ export type Lancamento = {
   atualizado_por: string | null
   atualizado_em: string
   excluido_em: string | null
+  projeto_id?: string | null
+  so_eu?: boolean | null
 }
 
-export type Base = { grupos: Grupo[]; categorias: Categoria[]; contas: Conta[]; cartoes: Cartao[]; regras: Regra[]; membros: Membro[]; sazonais: Sazonal[] }
+export type Projeto = { id: string; nome: string; criado_por: string | null; criado_em: string }
+export type ProjetoMembro = { projeto_id: string; user_id: string; papel: 'dono' | 'editor' }
+export type RegraComp = { user_id: string; projeto_id: string; item: 'renda' | 'contas_casa' | 'mercado' | 'resto'; modo: string; valor: number | null }
+export type Base = {
+  grupos: Grupo[]; categorias: Categoria[]; contas: Conta[]; cartoes: Cartao[]; regras: Regra[]; membros: Membro[]; sazonais: Sazonal[]
+  projetos: Projeto[]; projetoMembros: ProjetoMembro[]; regrasComp: RegraComp[]
+}
 
 export async function carregarBase(): Promise<Base> {
-  const [g, c, ct, cr, r, m, sz] = await Promise.all([
+  const [g, c, ct, cr, r, m, sz, pj, pm, rc] = await Promise.all([
     supabase.from('grupos').select('*').is('excluido_em', null).order('ordem'),
     supabase.from('categorias').select('*').is('excluido_em', null).order('nome'),
     supabase.from('contas_bancarias').select('*').is('excluido_em', null).order('apelido'),
@@ -48,6 +56,9 @@ export async function carregarBase(): Promise<Base> {
     supabase.from('regras').select('*').is('excluido_em', null),
     supabase.from('membros').select('user_id,nome'),
     supabase.from('sazonais').select('*').is('excluido_em', null).order('data_estimada'),
+    supabase.from('projetos').select('id,nome,criado_por,criado_em').is('arquivado_em', null).order('criado_em'),
+    supabase.from('projeto_membros').select('projeto_id,user_id,papel'),
+    supabase.from('regras_compartilhamento').select('user_id,projeto_id,item,modo,valor'),
   ])
   return {
     grupos: (g.data ?? []) as Grupo[],
@@ -57,6 +68,9 @@ export async function carregarBase(): Promise<Base> {
     regras: (r.data ?? []) as Regra[],
     membros: (m.data ?? []) as Membro[],
     sazonais: (sz.data ?? []) as Sazonal[],
+    projetos: (pj.data ?? []) as Projeto[],
+    projetoMembros: (pm.data ?? []) as ProjetoMembro[],
+    regrasComp: (rc.data ?? []) as RegraComp[],
   }
 }
 

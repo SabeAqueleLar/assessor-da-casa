@@ -4,6 +4,8 @@ import type { Base, Lancamento } from '../lib/dados'
 import { fmtData, fmtDataHora, hoje, linkAnexo, normalizar } from '../lib/dados'
 import { lerComprovante } from '../lib/comprovante'
 import { avisar } from '../lib/aviso'
+import type { Espaco } from '../lib/projetos'
+import { noEspaco, nomeProjeto } from '../lib/projetos'
 
 const MESES_NOME = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro']
 import FormLancamento from './FormLancamento'
@@ -18,7 +20,7 @@ const NOMES_CAMPOS: Record<string, string> = {
   reembolso: 'reembolso', anexo_path: 'anexo', tipo: 'tipo', conferido: 'conferência', excluido_em: 'lixeira',
 }
 
-export default function Lancamentos({ base, iaAtiva, recarregarBase }: { base: Base; iaAtiva: boolean; recarregarBase: () => void }) {
+export default function Lancamentos({ base, iaAtiva, recarregarBase, espaco, uid = '' }: { base: Base; iaAtiva: boolean; recarregarBase: () => void; espaco?: Espaco; uid?: string }) {
   const [mes, setMes] = useState(() => new Date().toISOString().slice(0, 7))
   const [lista, setLista] = useState<Lancamento[]>([])
   const [pendentes, setPendentes] = useState<Lancamento[]>([])
@@ -35,15 +37,15 @@ export default function Lancamentos({ base, iaAtiva, recarregarBase }: { base: B
   const carregar = useCallback(async () => {
     setCarregando(true)
     const [l, p] = await Promise.all([
-      supabase.from('lancamentos').select('*').is('excluido_em', null).eq('mes_orcamento', `${mes}-01`).order('data', { ascending: false }).order('criado_em', { ascending: false }),
-      supabase.from('lancamentos').select('*').is('excluido_em', null).neq('status_categoria', 'confirmada').order('data', { ascending: false }).limit(50),
+      noEspaco(supabase.from('lancamentos').select('*').is('excluido_em', null).eq('mes_orcamento', `${mes}-01`), espaco, uid).order('data', { ascending: false }).order('criado_em', { ascending: false }),
+      noEspaco(supabase.from('lancamentos').select('*').is('excluido_em', null).neq('status_categoria', 'confirmada'), espaco, uid).order('data', { ascending: false }).limit(50),
     ])
     setLista((l.data ?? []) as Lancamento[])
     const { data: dsg } = await supabase.from('dias_sem_gasto').select('user_id').eq('data', hoje())
     setSemGasto((dsg ?? []).map((d) => d.user_id as string))
     setPendentes((p.data ?? []) as Lancamento[])
     setCarregando(false)
-  }, [mes])
+  }, [mes, espaco, uid]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { carregar() }, [carregar])
 
@@ -99,6 +101,13 @@ export default function Lancamentos({ base, iaAtiva, recarregarBase }: { base: B
     if (!aberto) return
     await supabase.from('lancamentos').update({ excluido_em: new Date().toISOString() }).eq('id', aberto.id)
     setAberto(null); carregar()
+  }
+
+  async function mudarOnde(soEu: boolean) {
+    if (!aberto) return
+    const { error } = await supabase.from('lancamentos').update({ so_eu: soEu }).eq('id', aberto.id)
+    if (error) { avisar('Não foi possível mudar. Tente de novo.'); return }
+    setAberto({ ...aberto, so_eu: soEu }); avisar(soEu ? 'Agora só você vê' : `Agora aparece em ${nomeProjeto(base, aberto.projeto_id)}`); carregar()
   }
 
   async function marcarSemGasto() {
@@ -161,6 +170,16 @@ export default function Lancamentos({ base, iaAtiva, recarregarBase }: { base: B
             : leitura.data === aberto.data ? <p className="dica">A data do comprovante ({fmtData(leitura.data)}) já é a do lançamento.</p>
             : <p className="dica">O comprovante diz {fmtData(leitura.data)} (está {fmtData(aberto.data)}). <button className="link" onClick={() => aplicarData(leitura.data!)}>Corrigir para {fmtData(leitura.data)}</button></p>)}
         </div>
+        {aberto.criado_por === uid && (
+          <div className="cartao">
+            <h2>Onde aparece</h2>
+            <div className="segmento duas-op" role="radiogroup" aria-label="Onde este lançamento aparece">
+              <button type="button" role="radio" aria-checked={!!aberto.so_eu} className={aberto.so_eu ? 'on' : ''} onClick={() => mudarOnde(true)}>Só no meu espaço</button>
+              <button type="button" role="radio" aria-checked={!aberto.so_eu} className={!aberto.so_eu ? 'on' : ''} onClick={() => mudarOnde(false)}>{nomeProjeto(base, aberto.projeto_id)}</button>
+            </div>
+            <p className="mut sm">{aberto.so_eu ? 'Ninguém mais vê este lançamento.' : 'Quem participa do projeto vê e ele conta no orçamento do projeto.'}</p>
+          </div>
+        )}
         <div className="cartao">
           <h2>Histórico</h2>
           <ul className="hist">
@@ -233,6 +252,7 @@ export default function Lancamentos({ base, iaAtiva, recarregarBase }: { base: B
                     {l.competencia ? `Conta de ${MESES_NOME[Number(l.competencia.slice(5, 7)) - 1]}, paga em ${fmtData(l.data)}` : fmtData(l.data)} · {l.tipo === 'transferencia' ? 'Transferência' : nomeCat(l.categoria_id)}
                     {l.cartao_id ? ` · 💳 ${base.cartoes.find((c) => c.id === l.cartao_id)?.apelido ?? 'Cartão'}` : l.origem ? ` · ${l.origem}` : ''}
                     {' · '}{quem(l.criado_por)}
+                    {l.so_eu ? <span className="etq-eu"> só eu</span> : espaco?.tipo === 'eu' ? <span className="etq-proj"> {nomeProjeto(base, l.projeto_id)}</span> : null}
                     {l.status_categoria !== 'confirmada' ? ' · a confirmar' : ''}
                     {l.reembolso ? ` · reembolso: ${l.reembolso}` : ''}
                   </span>

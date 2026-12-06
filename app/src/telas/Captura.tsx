@@ -4,6 +4,7 @@ import { acharRegra, enviarAnexo, fmtData, hoje, iaInterpretar, linkAnexo, norma
 import CartaoChat from './CartaoChat'
 import type { Campo, LancChat, Rascunho } from './CartaoChat'
 import FormLancamento from './FormLancamento'
+import { nomeProjeto, projetoPadrao } from '../lib/projetos'
 import { Icone } from '../lib/icones'
 import { NovoSalario, ReceberForm, diaDoSalario, marcarHolerite, pistasDoAssunto, salarioCompativel, variaveisDoHolerite } from './Holerites'
 import type { ReceitaH, SugestaoHolerite } from './Holerites'
@@ -343,6 +344,7 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome, meuId }: { ba
       valor: i === n - 1 ? Math.round((v - parcela * (n - 1)) * 100) / 100 : parcela, data: somarMeses(r.data, i),
       categoria_id: r.categoria_id, cartao_id: ehCartao ? r.cartao_id : null, conta_id: null, origem: r.origem,
       anexo_path: r.anexo_path, parcela_num: n > 1 ? i + 1 : null, parcela_total: n > 1 ? n : null, compra_id,
+      ...(r.so_eu !== undefined ? { so_eu: r.so_eu } : {}),
       status_categoria: r.fonte === 'ia' ? (r.duvida ? 'duvida' : 'a_confirmar') : 'confirmada', categorizado_por: r.fonte,
     }))
   }
@@ -454,7 +456,7 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome, meuId }: { ba
     await avancar(id)
   }
 
-  const ROTULOS: Partial<Record<Campo, string>> = { tipo: 'tipo', valor: 'valor', descricao: 'descrição', categoria_id: 'categoria', origem: 'forma de pagamento', data: 'data', cartao_id: 'cartão', parcelas: 'parcelas' }
+  const ROTULOS: Partial<Record<Campo, string>> = { tipo: 'tipo', valor: 'valor', descricao: 'descrição', categoria_id: 'categoria', origem: 'forma de pagamento', data: 'data', cartao_id: 'cartão', parcelas: 'parcelas', so_eu: 'onde aparece' }
   function textoCampo(r: Rascunho, campo: Campo) {
     switch (campo) {
       case 'valor': return brl(r.valor ?? 0)
@@ -464,6 +466,7 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome, meuId }: { ba
       case 'cartao_id': return base.cartoes.find((c) => c.id === r.cartao_id)?.apelido ?? ''
       case 'parcelas': return r.parcelas > 1 ? `${r.parcelas}x` : 'à vista'
       case 'tipo': return r.tipo === 'despesa' ? 'despesa' : 'receita'
+      case 'so_eu': return r.so_eu ? 'só eu' : nomeProjeto(base, projetoPadrao(base, meuId))
       default: return r.descricao
     }
   }
@@ -484,6 +487,7 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome, meuId }: { ba
     else if (campo === 'origem') { r.origem = valor; if (valor === 'cartao' && !r.cartao_id && base.cartoes.length === 1) r.cartao_id = base.cartoes[0].id }
     else if (campo === 'cartao_id') r.cartao_id = valor || null
     else if (campo === 'data') r.data = valor
+    else if (campo === 'so_eu') r.so_eu = valor === 'eu'
     l.r = r; sync(msgId)
 
     if (l.estado === 'pendente') { await avancar(msgId); return }
