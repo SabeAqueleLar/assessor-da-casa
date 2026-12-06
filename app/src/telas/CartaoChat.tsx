@@ -20,7 +20,7 @@ export type Rascunho = {
   anexo_path: string | null
   pago?: boolean | null
 }
-export type LancChat = { r: Rascunho; ids: string[]; estado: 'pendente' | 'salvando' | 'salvo' | 'desfeito'; falta?: string | null; autor?: string; aberta?: boolean; venc?: string; origem?: number }
+export type LancChat = { r: Rascunho; ids: string[]; estado: 'pendente' | 'salvando' | 'salvo' | 'desfeito'; falta?: string | null; autor?: string; aberta?: boolean; venc?: string; origem?: number; v?: number }
 export type Campo = keyof Rascunho
 
 // Chip com lista suspensa nativa (no Android abre a lista do sistema).
@@ -96,7 +96,9 @@ export default function CartaoChat({ base, l, onMudar, onDesfazer }: {
       <div className="lanc-rodape sm">
         {l.estado === 'salvo' && (l.venc ? <span className="aviso-txt"><Icone nome="relogio" tamanho={14} /> Em aberto · aparece nos pagamentos até ser paga</span> : <span className="ok">✓ Lançado</span>)}
         {l.estado === 'salvando' && <span className="mut">Salvando…</span>}
-        {l.estado === 'pendente' && <span className="mut">Falta uma informação para lançar</span>}
+        {l.estado === 'pendente' && (l.falta || r.valor == null || !r.categoria_id
+          ? <span className="mut">Falta uma informação para lançar</span>
+          : <button type="button" className="btn-acao leve" onClick={() => onMudar('data', r.data)}>Lançar</button>)}
         {l.estado === 'desfeito' && <span className="mut">Apagado</span>}
         {(l.estado === 'salvo' || l.estado === 'pendente') && (
           <button type="button" className="lixeira" onClick={onDesfazer} aria-label="Apagar este lançamento" title="Apagar">

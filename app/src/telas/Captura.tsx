@@ -129,6 +129,10 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome, meuId }: { ba
 
   // ---------- conversa no banco: carrega, recebe em tempo real e grava em ordem
   function aplicar(rows: Linha[]) {
+    // O eco do realtime pode chegar com uma versão antiga do cartão (ex.: ainda "pendente" depois de lançado).
+    // Só aceita o que vier do servidor se for igual ou mais novo que o que está na tela.
+    const maisNovo = (r: Linha) => !r.lanc || (r.lanc.v ?? 0) >= (lancRef.current.get(r.id)?.v ?? 0)
+    rows = rows.map((r) => (maisNovo(r) ? r : { ...r, lanc: lancRef.current.get(r.id)! }))
     for (const r of rows) if (r.lanc) lancRef.current.set(r.id, r.lanc)
     setLinhas((prev) => {
       const m = new Map(prev.map((x) => [x.id, x]))
@@ -181,6 +185,7 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome, meuId }: { ba
   function sync(id: number) {
     const l = lancRef.current.get(id)
     if (!l) return
+    l.v = (l.v ?? 0) + 1
     const copia = JSON.parse(JSON.stringify(l)) as LancChat
     setLinhas((prev) => { const n = prev.map((x) => (x.id === id ? { ...x, lanc: copia } : x)); cache = n; return n })
     fila.current = fila.current.then(() => supabase.from('chat_mensagens').update({ lanc: copia }).eq('id', id)).catch(() => undefined)

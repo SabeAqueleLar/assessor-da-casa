@@ -512,3 +512,30 @@ input[type=checkbox] { accent-color: var(--green); width: 20px; height: 20px; mi
 .fixas-split > div { display: grid; gap: 4px; padding: 8px 10px; border-radius: 10px; background: var(--fill); }
 .fixas-split > div .selo-ess, .fixas-split > div .selo-op { margin: 0; justify-self: start; }
 .fixas-split p { grid-column: 1 / -1; margin: 2px 0 0; }
+
+/* Vale e salário */
+.opcoes-grandes { display: grid; gap: 8px; margin: 10px 0; }
+.opcao-grande { display: grid; gap: 2px; text-align: left; min-height: 56px; padding: 10px 14px; border-radius: 14px; border: 1px solid var(--line); background: var(--fill); color: var(--ink); }
+.opcao-grande[aria-checked="true"] { border-color: var(--green); background: var(--green-soft); }
+.etapa.atual { border: 1.5px solid var(--green); }
+.etapa-cab h2 { margin: 8px 0 0; font-size: 17px; }
+.etapa-contas { list-style: none; margin: 8px 0 0; padding: 0; border-top: 1px solid var(--line); }
+.etapa-contas li { display: flex; justify-content: space-between; gap: 8px; padding: 9px 0; font-size: 14px; border-bottom: 1px solid var(--line); }
+.etapa-contas li.paga > span:first-child { color: var(--mut); }
+.etapa-totais { display: grid; gap: 6px; margin-top: 8px; }
+.etapa-totais > div { display: flex; justify-content: space-between; }
+.etapa-totais .forte { font-weight: 700; font-size: 15px; }
+.aviso-guardar { margin-top: 12px; padding: 12px 14px; border-radius: 14px; background: var(--amber-soft); border: 1px solid rgba(245,165,36,.4); }
+.aviso-guardar p { margin: 4px 0 0; color: #D9CBA8; }
+.aviso-falta { margin-top: 10px; padding: 12px 14px; border-radius: 14px; border: 1px solid var(--line); }
+.aviso-falta p { margin: 4px 0 0; }
+.subabas button { font-size: 13px; line-height: 1.15; padding: 4px; }
+.subabas.duas { grid-template-columns: 1fr 1fr; }
+/* Início: o que pede ação hoje, acima da conversa */
+.precisa { display: grid; gap: 6px; padding: 12px; border-radius: 16px; background: var(--card); border: 1px solid var(--line); }
+.precisa h2 { margin: 0; font-size: 13px; letter-spacing: .05em; text-transform: uppercase; color: var(--mut); }
+.precisa button.pv-item { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 48px; padding: 8px 10px; border-radius: 12px; border: 0; border-left: 3px solid var(--line); background: var(--fill); color: var(--ink); text-align: left; font: inherit; }
+.precisa .pv-item.vermelho { border-left-color: var(--red); }
+.precisa .pv-item.ambar { border-left-color: var(--amber); }
+.precisa .pv-item span { display: grid; }
+.precisa .pv-item small { color: var(--mut); font-size: 12px; }
