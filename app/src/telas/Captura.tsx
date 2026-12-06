@@ -75,7 +75,9 @@ function AnexoImg({ caminho }: { caminho: string }) {
 // Lido ao carregar o app (antes do PIN e antes de a URL ser limpa): o app foi aberto pelo "Compartilhar"?
 let veioDeCompartilhar = new URLSearchParams(window.location.search).has('compartilhado')
 
-export default function Captura({ base, iaAtiva, onSalvo, meuNome, meuId }: { base: Base; iaAtiva: boolean; onSalvo: () => void; meuNome: string; meuId: string }) {
+export default function Captura({ base, iaAtiva, onSalvo, meuNome, meuId, compacto = false }: { base: Base; iaAtiva: boolean; onSalvo: () => void; meuNome: string; meuId: string; compacto?: boolean }) {
+  // No Início a conversa aparece resumida (últimas mensagens), com a opção de abrir inteira.
+  const [verTudo, setVerTudo] = useState(!compacto)
   const [texto, setTexto] = useState('')
   const [arquivo, setArquivo] = useState<File | null>(null)
   const [previa, setPrevia] = useState<string | null>(null)
@@ -149,7 +151,7 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome, meuId }: { ba
     supabase.from('chat_mensagens').select('*').is('excluido_em', null).order('id', { ascending: false }).limit(POR_PAGINA).then(({ data }) => {
       if (!vivo || !data) return
       setTemMais(data.length === POR_PAGINA)
-      rolarFim.current = true
+      rolarFim.current = !compacto
       aplicar(data as Linha[])
     })
     const canal = supabase.channel('chat-casa')
@@ -774,7 +776,7 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome, meuId }: { ba
   const tempo = `${Math.floor(segundos / 60)}:${String(segundos % 60).padStart(2, '0')}`
   return (
     <section className="chat">
-      <div className="chat-topo">
+      {verTudo && <div className="chat-topo">
         {buscando ? (
           <form className="chat-busca" onSubmit={buscar}>
             <input autoFocus value={termo} onChange={(e) => setTermo(e.target.value)} placeholder="Buscar na conversa (ex.: farmácia)" aria-label="Buscar na conversa" />
@@ -793,14 +795,15 @@ export default function Captura({ base, iaAtiva, onSalvo, meuNome, meuId }: { ba
             ))}
           </ul>
         )}
-      </div>
+      </div>}
       <div className="chat-msgs" aria-live="polite">
-        <div className="bolha assessor">
+        {verTudo && <div className="bolha assessor">
           Oi{meuNome ? `, ${meuNome}` : ''}! Me conte o que entrou ou saiu: escreva, <strong>segure o microfone</strong> para falar, ou mande um print, comprovante, PDF ou holerite pelo clipe.
           {!iaAtiva && <span className="mut sm"> Enquanto a IA está desligada, entendo valor, lugar e forma de pagamento do texto e pergunto o resto.</span>}
-        </div>
-        {temMais && <button type="button" className="link carregar-mais" onClick={carregarAnteriores}>Carregar mensagens anteriores</button>}
-        {linhas.filter((m) => m.lanc?.estado !== 'desfeito').map((m, i, lista) => {
+        </div>}
+        {verTudo && temMais && <button type="button" className="link carregar-mais" onClick={carregarAnteriores}>Carregar mensagens anteriores</button>}
+        {!verTudo && linhas.filter((m) => m.lanc?.estado !== 'desfeito').length > 4 && <button type="button" className="link carregar-mais" onClick={() => setVerTudo(true)}>Ver a conversa inteira</button>}
+        {linhas.filter((m) => m.lanc?.estado !== 'desfeito').filter((_m, i, l) => verTudo || i >= l.length - 4).map((m, i, lista) => {
           const de = m.autor === null ? 'assessor' : m.autor === meuId ? 'eu' : 'outro'
           const dia = m.criado_em.slice(0, 10), diaAnt = lista[i - 1]?.criado_em.slice(0, 10)
           const nome = base.membros.find((x) => x.user_id === m.autor)?.nome ?? ''

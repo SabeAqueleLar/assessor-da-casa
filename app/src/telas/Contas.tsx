@@ -4,7 +4,7 @@ import type { Base, Conta } from '../lib/dados'
 import { fmtData, hoje, numero } from '../lib/dados'
 import Cartoes from './Cartoes'
 import PagamentosMes from './PagamentosMes'
-import PlanoVale from './PlanoVale'
+import { FormaRecebimento } from './PlanoVale'
 import { HistoricoSalario, HoleritesRecebidos, ReceberForm, nomePagamento } from './Holerites'
 
 type Receita = {
@@ -22,9 +22,9 @@ const DIAS_PADRAO: Record<number, string[]> = { 1: ['31'], 2: ['15', '31'], 3: [
 const nomeDia = (d: string | number) => (String(d) === '31' ? 'último dia' : `dia ${d}`)
 
 export type SubContas = 'pagar' | 'plano' | 'cartoes' | 'bancos' | 'renda' | 'fixas'
-const SUBS: { id: SubContas; nome: string }[] = [{ id: 'pagar', nome: 'A pagar' }, { id: 'plano', nome: 'Vale e salário' }, { id: 'renda', nome: 'Renda' }, { id: 'cartoes', nome: 'Cartões e bancos' }]
+const SUBS: { id: SubContas; nome: string }[] = [{ id: 'pagar', nome: 'A pagar' }, { id: 'renda', nome: 'Renda' }, { id: 'cartoes', nome: 'Cartões e bancos' }]
 // "Bancos" e "Cartões" agora ficam juntos.
-const normSub = (x?: SubContas): SubContas => (x === 'fixas' || !x ? 'pagar' : x === 'bancos' ? 'cartoes' : x)
+const normSub = (x?: SubContas): SubContas => (x === 'fixas' || x === 'plano' || !x ? 'pagar' : x === 'bancos' ? 'cartoes' : x)
 
 export default function Contas({ base, recarregarBase, inicial }: { base: Base; recarregarBase: () => void; inicial?: SubContas }) {
   const [sub, setSub] = useState<SubContas>(normSub(inicial))
@@ -140,13 +140,12 @@ export default function Contas({ base, recarregarBase, inicial }: { base: Base; 
   const rendaRegular = receitas.filter((r) => r.tipo === 'regular' && r.ativo).reduce((s, r) => s + Number(r.valor), 0)
 
   return (
-    <section className="pilha">
-      <div className="subabas" role="group" aria-label="Seções de Contas">
+    <section className="pilha limpo">
+      <div className="subabas linha-abas" role="group" aria-label="Seções de Contas">
         {SUBS.map((x) => <button key={x.id} aria-pressed={sub === x.id} className={sub === x.id ? 'on' : ''} onClick={() => setSub(x.id)}>{x.nome}</button>)}
       </div>
       {sub === 'pagar' && <PagamentosMes base={base} recarregarBase={recarregarBase} onVerCartoes={() => setSub('cartoes')} abrirFixas={inicial === 'fixas'} />}
 
-      {sub === 'plano' && <PlanoVale base={base} onVerRenda={() => setSub('renda')} />}
       {sub === 'cartoes' && <Cartoes base={base} recarregarBase={recarregarBase} />}
       {sub === 'cartoes' && <div className="cartao">
         <div className="cab"><h2>Contas bancárias</h2>
@@ -202,6 +201,7 @@ export default function Contas({ base, recarregarBase, inicial }: { base: Base; 
       </div>}
 
 
+      {sub === 'renda' && <FormaRecebimento base={base} />}
       {sub === 'renda' && <HoleritesRecebidos receitas={receitas} base={base} onMudou={carregar} />}
       {sub === 'renda' && <div className="cartao">
         <div className="cab"><h2>Receitas previstas</h2>

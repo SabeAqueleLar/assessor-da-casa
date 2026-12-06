@@ -7,6 +7,7 @@ import Sazonais from './Sazonais'
 import Arquivo, { carregarArquivo } from './Arquivo'
 import Remetentes from './Remetentes'
 import Projetos from './Projetos'
+import Central from './Central'
 
 const TABELAS_LIXEIRA = ['lancamentos', 'regras', 'contas_bancarias', 'receitas_previstas', 'sazonais', 'cartoes', 'contas_fixas', 'grupos', 'categorias'] as const
 import { ativarPush, desativarPush, enviarTeste, estadoPush } from '../lib/notificacoes'
@@ -15,7 +16,7 @@ import { ativarBio, bioAtivaAqui, bioDisponivel, desativarBio } from '../lib/bio
 type ItemLixeira = { tabela: 'lancamentos' | 'regras' | 'contas_bancarias' | 'receitas_previstas' | 'sazonais' | 'cartoes' | 'contas_fixas' | 'grupos' | 'categorias'; id: string; tipo: string; titulo: string; sub: string; excluido_em: string }
 
 type Secao = 'menu' | 'lixeira' | 'regras' | 'reembolsos' | 'sazonais' | 'arquivo' | 'projetos'
-export default function Mais({ base, recarregarBase, iaAtiva, inicial, uid: meuId = '' }: { base: Base; recarregarBase: () => void; iaAtiva: boolean; inicial?: string; uid?: string }) {
+export default function Mais({ base, recarregarBase, iaAtiva, inicial, uid: meuId = '', irPara }: { base: Base; recarregarBase: () => void; iaAtiva: boolean; inicial?: string; uid?: string; irPara?: (aba: string) => void }) {
   const [secao, setSecao] = useState<Secao>((inicial as Secao) ?? 'menu')
   useEffect(() => { if (inicial) setSecao(inicial as Secao) }, [inicial])
   // Contadores do menu: o que está pendente aparece sem precisar abrir.
@@ -197,7 +198,7 @@ export default function Mais({ base, recarregarBase, iaAtiva, inicial, uid: meuI
       </div>
       <Remetentes base={base} />
       <div className="cartao">
-        <h2>Notificações</h2>
+        <div className="cab"><h2>Notificações</h2><Central onIr={(a) => irPara?.(a)} /></div>
         <p className="mut sm">8h30: contas vencendo ou vencidas e reembolsos. 20h30: aviso se ninguém lançou nada e contas que vencem hoje. Domingo 19h: relatório da semana, repetido até você abrir o app.</p>
         {push === 'ativo' && <div className="linha"><span className="ok sm">Ativas neste celular</span><button className="sec" onClick={teste}>Enviar teste</button><button className="link" onClick={desligar}>Desativar</button></div>}
         {push === 'inativo' && <button className="pri" onClick={ligar}>Ativar notificações neste celular</button>}

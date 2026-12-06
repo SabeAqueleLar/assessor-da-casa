@@ -8,6 +8,7 @@ import { faturaDaCompetencia, faturaDe } from '../lib/financas'
 import Vencimentos, { gerarVencimentos } from './Vencimentos'
 import type { Venc } from './Vencimentos'
 import AcoesVenc from './AcoesVenc'
+import { usePlano } from './PlanoVale'
 import type { FixaResumo } from './AcoesVenc'
 
 const MESES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro']
@@ -25,7 +26,8 @@ export default function PagamentosMes({ base, recarregarBase, onVerCartoes, abri
   }
   const [mes, setMes] = useState(() => hoje().slice(0, 7))
   const [itens, setItens] = useState<Item[]>([])
-  const [verPagas, setVerPagas] = useState(false)
+  const [verPagas, setVerPagas] = useState<string | null>(null)
+  const [abertoId, setAbertoId] = useState<string | null>(null)
   const [fixas, setFixas] = useState<FixaResumo[]>([])
   const [verFerramentas, setVerFerramentas] = useState(!!abrirFixas)
   const [informar, setInformar] = useState<Informar | null>(null)
@@ -122,15 +124,11 @@ export default function PagamentosMes({ base, recarregarBase, onVerCartoes, abri
 
   const [y, m] = mes.split('-').map(Number)
   const mudar = (k: number) => { const d = new Date(y, m - 1 + k, 1); setMes(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`) }
-  const pagas = itens.filter((i) => i.pago)
   const abertas = itens.filter((i) => !i.pago)
   // Atrasadas de meses anteriores ficam num bloco à parte; as do mês (mesmo vencidas) seguem na lista do mês.
   const atrasadas = abertas.filter((i) => i.atraso)
-  const doMes = abertas.filter((i) => !i.atraso)
   const soma = (l: Item[]) => l.reduce((s, i) => s + (i.valor ?? 0), 0)
   const semValor = abertas.filter((i) => i.valor == null).length
-  const semInfo = abertas.filter((i) => i.tipo === 'fixo').length
-  const pct = itens.length ? Math.round((pagas.length / itens.length) * 100) : 0
   const dias = (iso: string | null) => iso == null ? 99 : Math.round((Date.parse(iso + 'T12:00') - Date.parse(hj + 'T12:00')) / 864e5)
   const quando = (i: Item) => {
     if (!i.vencimento) return 'falta informar valor e vencimento'
@@ -140,7 +138,8 @@ export default function PagamentosMes({ base, recarregarBase, onVerCartoes, abri
 
   const fixaDe = (vv?: Venc) => fixas.find((f) => f.id === vv?.conta_fixa_id)
   const catDe = (i: Item) => i.categoria_id ? base.categorias.find((c) => c.id === i.categoria_id) : undefined
-  const selo = (i: Item) => { const c = catDe(i); if (!c || i.tipo === 'fatura') return null; return c.essencial === false ? <span className="selo-op">opcional</span> : <span className="selo-ess">essencial</span> }
+  // Etiqueta só quando muda a decisão: "opcional" (dá para adiar no aperto).
+  const selo = (i: Item) => { const c = catDe(i); return c && i.tipo !== 'fatura' && c.essencial === false ? <span className="selo-op">opcional</span> : null }
   const linha = (i: Item, chegou = false) => (
     <li key={i.id} className={`${i.pago ? 'paga' : dias(i.vencimento) < 0 ? 'atrasada' : dias(i.vencimento) <= 3 ? 'proxima' : ''}${i.tipo === 'fixo' ? ' sem-info' : ''}`}>
       {informar && i.tipo === 'fixo' && informar.categoria_id === i.categoria_id ? (
@@ -172,7 +171,7 @@ export default function PagamentosMes({ base, recarregarBase, onVerCartoes, abri
                 </div>
       ) : <>
         <div className="pm-topo">
-          <span className="pm-marca" aria-hidden>{i.pago ? '✓' : '○'}</span>
+          <span className={`pm-marca${i.pago ? ' ok' : ''}`} aria-hidden>{i.pago ? '✓' : ''}</span>
           <span className="pm-nome"><span>{i.nome} {selo(i)}</span><small className={i.atraso && !i.pago ? 'erro' : 'mut'}>
             {i.pago
               ? (i.tipo === 'lancado' ? `lançado${i.pago_em ? ` até ${fmtData(i.pago_em)}` : ''}` : `pago${i.pago_em ? ` em ${fmtData(i.pago_em)}` : ''}${i.tipo === 'conta' && i.vencimento ? ` · vencimento ${fmtData(i.vencimento)}` : ''}`)
@@ -184,15 +183,46 @@ export default function PagamentosMes({ base, recarregarBase, onVerCartoes, abri
                   <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="12" cy="19" r="1.8" /></svg>
                 </button></span>
             : <span className="pm-valor">{i.valor != null ? brl(i.valor) : '—'}</span>}
+          {i.tipo !== 'fixo' && !i.pago && (i.venc || i.tipo === 'fatura') && (
+            <button type="button" className="pm-abrir" aria-expanded={abertoId === i.id} aria-label={`${abertoId === i.id ? 'Fechar' : 'Pagar ou ver'} ${i.nome}`} onClick={() => setAbertoId(abertoId === i.id ? null : i.id)} />
+          )}
         </div>
         {menuFixo === i.id && i.categoria_id && <div className="menu-acoes" role="menu">
           <button type="button" role="menuitem" onClick={() => tirarDasFixas(i.categoria_id!, i.nome)}>Tirar das contas fixas</button>
         </div>}
-        {i.venc && <div className="pm-acoes"><AcoesVenc v={i.venc} fixa={fixaDe(i.venc)} base={base} onMudou={carregar} /></div>}
-        {i.tipo === 'fatura' && !i.pago && onVerCartoes && <div className="pm-acoes"><div className="venc-linha"><span className="forma-info sm"><span className="etq">Cartão</span></span><button className="btn-acao leve" onClick={onVerCartoes}>Ver fatura</button></div></div>}
+        {i.venc && (i.pago || abertoId === i.id) && <div className="pm-acoes"><AcoesVenc v={i.venc} fixa={fixaDe(i.venc)} base={base} onMudou={carregar} /></div>}
+        {i.tipo === 'fatura' && !i.pago && abertoId === i.id && onVerCartoes && <div className="pm-acoes"><div className="venc-linha"><span className="forma-info sm"><span className="etq">Cartão</span></span><button className="btn-acao leve" onClick={onVerCartoes}>Ver fatura</button></div></div>}
       </>}
     </li>
   )
+
+  // Contas divididas pelo dinheiro que paga cada uma (salário, vale…), como no plano do mês.
+  const plano = usePlano(base, mes)
+  const diaDe = (i: Item): number | null => {
+    if (i.vencimento) return Number(i.vencimento.slice(8, 10))
+    const est = plano.contas.find((c) => c.estimada && c.categoria_id === i.categoria_id)
+    return est ? Number(est.data.slice(8, 10)) : null
+  }
+  const atualIdx = Math.max(0, plano.atual)
+  type Grupo = { chave: string; titulo: string; sub: string; renda: number | null; recebido: boolean; itens: Item[]; guardar: number; sobra: number; falta: number; diaProx: number; adiar: string }
+  const grupos: Grupo[] = plano.etapas.length
+    ? plano.etapas.map((e, k) => {
+        const c = plano.calc[k]; const prox = plano.etapas[k + 1]
+        const doGrupo = itens.filter((i) => {
+          if (i.atraso && !i.pago) return k === atualIdx
+          const d = diaDe(i)
+          return d == null ? k === plano.etapas.length - 1 : d >= e.inicio && d <= e.fim
+        })
+        return {
+          chave: `e${k}`, titulo: `Com o ${e.nome.toLowerCase()} de ${fmtData(e.data)}`, sub: `Contas do dia ${e.inicio} ao ${e.fim}`,
+          renda: e.renda, recebido: (c?.recebidoAntes ?? 0) > 0, itens: doGrupo,
+          guardar: c?.guardar ?? 0, sobra: c?.sobra ?? 0, diaProx: prox ? Number(prox.data.slice(8, 10)) : 0,
+          // O que falta mesmo guardando aparece na parte seguinte, onde vai faltar.
+          falta: k > 0 ? plano.calc[k - 1]?.faltaDepois ?? 0 : 0,
+          adiar: k > 0 ? (() => { const pc = plano.calc[k - 1]; const o = e.contas.filter((x) => !x.essencial && !x.pago && (x.valor ?? 0) >= (pc?.faltaDepois ?? 0)).sort((a2, b2) => (a2.valor ?? 0) - (b2.valor ?? 0))[0]; return o ? `${o.nome} (${brl(o.valor)})` : '' })() : '',
+        }
+      })
+    : [{ chave: 'mes', titulo: '', sub: '', renda: null, recebido: false, itens, guardar: 0, sobra: 0, falta: 0, diaProx: 0, adiar: '' }]
 
   return (
     <div className="cartao pagamentos-mes">
@@ -201,32 +231,37 @@ export default function PagamentosMes({ base, recarregarBase, onVerCartoes, abri
         <h2 className="centro">A pagar · {MESES[m - 1].toLowerCase()}</h2>
         <button className="sec" onClick={() => mudar(1)} aria-label="Próximo mês">›</button>
       </div>
-      {itens.length > 0 && <>
+      {itens.length > 0 && (
         <div className="pm-falta">
-          <span className="mut sm">Falta pagar das contas de {MESES[m - 1].toLowerCase()}</span>
-          <strong>{brl(soma(doMes))}</strong>
-          {atrasadas.length > 0 && <span className="sm">+ atrasadas <strong className="erro">{brl(soma(atrasadas))}</strong></span>}
-          {semValor > 0 && <span className="mut sm">{semValor} conta{semValor > 1 ? 's' : ''} ainda sem valor</span>}
+          <span className="mut sm">Falta pagar em {MESES[m - 1].toLowerCase()}</span>
+          <strong>{brl(soma(abertas))}</strong>
+          <span className="mut sm">{[atrasadas.length ? `Inclui ${brl(soma(atrasadas))} de atrasadas` : '', semValor ? `${semValor} conta${semValor > 1 ? 's' : ''} ainda sem valor` : ''].filter(Boolean).join(' · ') || (abertas.length ? '' : '✓ Tudo pago neste mês')}</span>
         </div>
-        <div className="pm-barra" role="img" aria-label={`${pct}% das contas pagas`}><span style={{ width: `${pct}%` }} /></div>
-      </>}
-      {atrasadas.length > 0 && <div className="pm-bloco-atraso">
-        <h3>Atrasadas · de meses anteriores</h3>
-        <ul className="pm-lista">{atrasadas.map((i) => linha(i))}</ul>
-      </div>}
-      <h3 className="pm-sub-tit">Contas de {MESES[m - 1].toLowerCase()}</h3>
-      {semInfo > 0 && <p className="mut sm">Toque em "Informar" quando a conta chegar.</p>}
-      <ul className="pm-lista">
-        {doMes.map((i) => linha(i))}
-        {!doMes.length && <li className="vazio mut sm">{itens.length ? '✓ Tudo pago neste mês.' : 'Nenhuma conta ou fatura vence neste mês.'}</li>}
-      </ul>
-      {pagas.length > 0 && <>
-        <button className="pm-pagas" onClick={() => setVerPagas(!verPagas)} aria-expanded={verPagas}>
-          <span>Pagas ({pagas.length}) · {pagas.slice(0, 3).map((i) => i.nome.split(' · ')[0]).join(', ')}{pagas.length > 3 ? '…' : ''}</span>
-          <span>{brl(soma(pagas))} {verPagas ? '▾' : '›'}</span>
-        </button>
-        {verPagas && <ul className="pm-lista">{pagas.map((i) => linha(i))}</ul>}
-      </>}
+      )}
+      {grupos.map((g, gi) => {
+        const pagasG = g.itens.filter((i) => i.pago)
+        const abertasG = g.itens.filter((i) => !i.pago)
+        return (
+          <section key={g.chave} className="pm-etapa">
+            {g.titulo && <div className="pm-etapa-cab"><h3>{g.titulo}</h3>{g.renda != null && <span className="mut sm">{brl(g.renda)}{gi > 0 && g.recebido ? ' + guardado' : ''}</span>}</div>}
+            {g.sub && <p className="mut sm pm-etapa-sub">{g.sub}</p>}
+            <ul className="pm-lista">
+              {abertasG.map((i) => linha(i))}
+              {!abertasG.length && <li className="vazio mut sm">{pagasG.length ? 'Tudo pago nesta parte.' : 'Nenhuma conta nesses dias.'}</li>}
+            </ul>
+            {pagasG.length > 0 && <>
+              <button className="pm-pagas" onClick={() => setVerPagas(verPagas === g.chave ? null : g.chave)} aria-expanded={verPagas === g.chave}>
+                <span className="pm-marca ok" aria-hidden>✓</span>
+                <span className="pm-pagas-txt">{pagasG.map((i) => i.nome.split(' · ')[0]).slice(0, 3).join(', ')}{pagasG.length > 3 ? '…' : ''} já pag{pagasG.length > 1 ? 'os' : 'o'}</span>
+                <span>{brl(soma(pagasG))}</span>
+              </button>
+              {verPagas === g.chave && <ul className="pm-lista">{pagasG.map((i) => linha(i))}</ul>}
+            </>}
+            {g.guardar > 0 && <div className="pm-guardar">Sobram <strong>{brl(g.sobra)}</strong>. Guarde {g.guardar >= g.sobra ? 'tudo' : brl(g.guardar)} para o dia {g.diaProx}.</div>}
+            {g.falta > 0 && <div className="pm-faltando">Mesmo guardando, faltam <strong className="erro">{brl(g.falta)}</strong>.{g.adiar ? ` Adiar ${g.adiar} resolve.` : ''}</div>}
+          </section>
+        )
+      })}
       <div className="sub">
         <button className="link" onClick={() => setVerFerramentas(!verFerramentas)} aria-expanded={verFerramentas}>{verFerramentas ? 'Fechar' : 'Conta avulsa, contas fixas e boletos por e-mail'}</button>
         {verFerramentas && <Vencimentos base={base} onMudou={carregar} novaFixa={abrirFixas} recarregarBase={recarregarBase} />}

@@ -1,43 +1,86 @@
 import { useEffect, useState } from 'react'
 import { supabase, brl } from '../lib/supabase'
+import type { Base } from '../lib/dados'
 import { fmtData, hoje } from '../lib/dados'
+import { usePlano } from './PlanoVale'
 
-type Item = { id: string; titulo: string; texto: string; tom: 'vermelho' | 'ambar' | ''; ir: 'pagar' | 'renda' }
+type Item = { id: string; titulo: string; valor: number | null; texto: string; tom: 'vermelho' | 'ambar' | ''; ir: 'pagar' | 'renda' }
+type Ultimo = { id: string; descricao: string; valor: number; data: string; tipo: string; criado_por: string | null }
 
-// Início: só o que pede ação (contas atrasadas, contas que vencem em até 3 dias, holerite para conferir).
-export default function PrecisaDeVoce({ onIr }: { onIr: (sub: 'pagar' | 'renda') => void }) {
+// Início: um número (quanto dá para gastar até o próximo dinheiro entrar), o que pede ação e os últimos registros.
+export default function PrecisaDeVoce({ base, onIr }: { base: Base; onIr: (sub: 'pagar' | 'renda') => void }) {
   const [itens, setItens] = useState<Item[]>([])
+  const [ultimos, setUltimos] = useState<Ultimo[]>([])
   const [aberto, setAberto] = useState(false)
+  const plano = usePlano(base, hoje().slice(0, 7))
+
   useEffect(() => {
     const hj = hoje()
     const lim = new Date(Date.now() + 3 * 864e5).toISOString().slice(0, 10)
     Promise.all([
       supabase.from('vencimentos').select('id,descricao,valor,vencimento').is('excluido_em', null).eq('status', 'aberta').lte('vencimento', lim).order('vencimento'),
       supabase.from('holerites_recebidos').select('id', { count: 'exact', head: true }).eq('status', 'pendente'),
-    ]).then(([v, h]) => {
+      supabase.from('lancamentos').select('id,descricao,valor,data,tipo,criado_por').is('excluido_em', null).order('criado_em', { ascending: false }).limit(2),
+    ]).then(([v, h, u]) => {
       const lista: Item[] = ((v.data ?? []) as { id: string; descricao: string; valor: number | null; vencimento: string }[]).map((x) => {
         const d = Math.round((Date.parse(x.vencimento + 'T12:00') - Date.parse(hj + 'T12:00')) / 864e5)
         return {
-          id: x.id, titulo: `${x.descricao}${x.valor != null ? ` · ${brl(x.valor)}` : ''}`,
-          texto: d < 0 ? `Atrasada · venceu ${fmtData(x.vencimento)}` : d === 0 ? 'Vence hoje' : d === 1 ? 'Vence amanhã' : `Vence ${fmtData(x.vencimento)}`,
+          id: x.id, titulo: x.descricao, valor: x.valor != null ? Number(x.valor) : null,
+          texto: d < 0 ? 'Atrasada' : d === 0 ? 'Vence hoje' : d === 1 ? 'Vence amanhã' : `Vence ${fmtData(x.vencimento)}`,
           tom: d < 0 ? 'vermelho' : d <= 1 ? 'ambar' : '', ir: 'pagar',
         }
       })
-      if (!h.error && (h.count ?? 0) > 0) lista.push({ id: 'holerite', titulo: `${h.count} holerite${h.count! > 1 ? 's' : ''} para conferir`, texto: 'Chegou por e-mail', tom: '', ir: 'renda' })
+      if (!h.error && (h.count ?? 0) > 0) lista.push({ id: 'holerite', titulo: `${h.count} holerite${h.count! > 1 ? 's' : ''} para conferir`, valor: null, texto: 'Chegou por e-mail', tom: '', ir: 'renda' })
       setItens(lista)
+      setUltimos((u.data ?? []) as Ultimo[])
     })
   }, [])
-  if (!itens.length) return null
-  const visiveis = aberto ? itens : itens.slice(0, 2)
+
+  const k = Math.max(0, plano.atual)
+  const e = plano.etapas[k]
+  const c = plano.calc[k]
+  const prox = plano.etapas[k + 1]
+  const livre = c ? Math.max(0, Math.round((c.sobra - c.guardar) * 100) / 100) : null
+  const visiveis = aberto ? itens : itens.slice(0, 3)
+  const quem = (id: string | null) => base.membros.find((m) => m.user_id === id)?.nome ?? ''
+
   return (
-    <div className="precisa">
-      <h2>Precisa de você</h2>
-      {visiveis.map((i) => (
-        <button key={i.id} className={`pv-item ${i.tom}`} onClick={() => onIr(i.ir)}>
-          <span><strong>{i.titulo}</strong><small>{i.texto}</small></span><span aria-hidden>›</span>
-        </button>
-      ))}
-      {itens.length > 2 && <button className="link" onClick={() => setAberto(!aberto)}>{aberto ? 'Mostrar menos' : `Ver mais ${itens.length - 2}`}</button>}
+    <div className="inicio-resumo">
+      {e && c && livre != null && (
+        <section className="ir-hero">
+          <span className="mut sm">Livre para gastar até dia {e.fim}</span>
+          <strong className={c.sobra < 0 ? 'erro' : ''}>{c.sobra < 0 ? `−${brl(-c.sobra)}` : brl(livre)}</strong>
+          <p className="sm">
+            {c.sobra < 0 ? `As contas até dia ${e.fim} passam do que entrou. `
+              : c.guardar > 0 ? `O que sobrou do ${e.nome.toLowerCase()} (${brl(c.guardar)}) fica guardado para as contas do dia ${prox ? Number(prox.data.slice(8, 10)) : ''}. `
+              : 'Já descontadas as contas até lá. '}
+            <button className="link" onClick={() => onIr('pagar')}>Ver o plano</button>
+          </p>
+        </section>
+      )}
+      {itens.length > 0 && (
+        <section className="ir-bloco">
+          <h2>Pede atenção</h2>
+          {visiveis.map((i) => (
+            <button key={i.id} className="ir-linha" onClick={() => onIr(i.ir)}>
+              <span><strong>{i.titulo}</strong><small className={i.tom === 'vermelho' ? 'erro' : i.tom === 'ambar' ? 'aviso-txt' : 'mut'}>{i.texto}</small></span>
+              <span>{i.valor != null ? brl(i.valor) : ''}</span>
+            </button>
+          ))}
+          {itens.length > 3 && <button className="link" onClick={() => setAberto(!aberto)}>{aberto ? 'Mostrar menos' : `Ver mais ${itens.length - 3}`}</button>}
+        </section>
+      )}
+      {ultimos.length > 0 && (
+        <section className="ir-bloco">
+          <h2>Últimos registros</h2>
+          {ultimos.map((u) => (
+            <div key={u.id} className="ir-linha">
+              <span><span>{u.descricao}</span><small className="mut">{u.data === hoje() ? 'Hoje' : fmtData(u.data)}{quem(u.criado_por) ? ` · ${quem(u.criado_por)}` : ''}</small></span>
+              <span>{u.tipo === 'receita' ? '+' : '−'}{brl(u.valor).replace('R$', '').trim()}</span>
+            </div>
+          ))}
+        </section>
+      )}
     </div>
   )
 }

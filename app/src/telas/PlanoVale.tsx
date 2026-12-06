@@ -11,14 +11,14 @@ import { avisar } from '../lib/aviso'
 
 type Forma = 'mensal' | 'vale_salario' | 'outro'
 type Receita = { id: string; descricao: string; pessoa: string; valor: number; dia: number | null }
-type Conta = { id: string; nome: string; valor: number | null; data: string; pago: boolean; atrasada?: boolean; essencial: boolean; estimada?: boolean }
-type Etapa = { chave: number; nome: string; data: string; renda: number; contas: Conta[]; deMesAnterior: boolean; inicio: number; fim: number }
+export type Conta = { categoria_id?: string | null; id: string; nome: string; valor: number | null; data: string; pago: boolean; atrasada?: boolean; essencial: boolean; estimada?: boolean }
+export type Etapa = { chave: number; nome: string; data: string; renda: number; contas: Conta[]; deMesAnterior: boolean; inicio: number; fim: number }
 
 const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro']
 const r2 = (n: number) => Math.round(n * 100) / 100
 
-export default function PlanoVale({ base, onVerRenda }: { base: Base; onVerRenda?: () => void }) {
-  const [mes, setMes] = useState(() => hoje().slice(0, 7))
+// Cálculo do plano (usado no Início, em A pagar e no Mês).
+export function usePlano(base: Base, mes: string) {
   const [receitas, setReceitas] = useState<Receita[] | null>(null)
   const [formas, setFormas] = useState<Record<string, Forma>>({})
   const [contas, setContas] = useState<Conta[]>([])
@@ -50,7 +50,7 @@ export default function PlanoVale({ base, onVerRenda }: { base: Base; onVerRenda
     const ess = (cat: string | null) => base.categorias.find((c) => c.id === cat)?.essencial !== false
     const lista: Conta[] = []
     for (const x of (v.data ?? []) as { id: string; descricao: string; valor: number | null; vencimento: string; status: string; categoria_id: string | null }[])
-      lista.push({ id: x.id, nome: x.descricao, valor: x.valor != null ? Number(x.valor) : null, data: x.vencimento, pago: x.status === 'paga', essencial: ess(x.categoria_id) })
+      lista.push({ id: x.id, nome: x.descricao, valor: x.valor != null ? Number(x.valor) : null, data: x.vencimento, pago: x.status === 'paga', essencial: ess(x.categoria_id), categoria_id: x.categoria_id })
     for (const x of (atr.data ?? []) as { id: string; descricao: string; valor: number | null; vencimento: string; categoria_id: string | null }[])
       lista.push({ id: x.id, nome: `${x.descricao} · ${MESES[Number(x.vencimento.slice(5, 7)) - 1]}`, valor: x.valor != null ? Number(x.valor) : null, data: x.vencimento, pago: false, atrasada: true, essencial: ess(x.categoria_id) })
     // Contas fixas que ainda não chegaram: entram no dia do último vencimento, sem valor.
@@ -59,7 +59,7 @@ export default function PlanoVale({ base, onVerRenda }: { base: Base; onVerRenda
       if ((v.data ?? []).some((x: { categoria_id: string | null }) => x.categoria_id === c.id)) continue
       const u = (ult.data ?? []).find((x: { categoria_id: string | null }) => x.categoria_id === c.id) as { vencimento: string } | undefined
       if (!u) continue
-      lista.push({ id: `est-${c.id}`, nome: c.nome, valor: null, data: isoDe(y, m, Number(u.vencimento.slice(8, 10))), pago: false, essencial: c.essencial !== false, estimada: true })
+      lista.push({ id: `est-${c.id}`, nome: c.nome, valor: null, data: isoDe(y, m, Number(u.vencimento.slice(8, 10))), pago: false, essencial: c.essencial !== false, estimada: true, categoria_id: c.id })
     }
     for (const c of base.cartoes) {
       const fv = faturaDaCompetencia(c, `${mes}-01`)
@@ -137,6 +137,15 @@ export default function PlanoVale({ base, onVerRenda }: { base: Base; onVerRenda
     setPerguntar(false); carregar()
   }
 
+  return { receitas, formas, contas, pessoas, formaGeral, etapas, calc, atual, perguntar, setPerguntar, salvarForma, carregar, y, m }
+}
+
+export type Plano = ReturnType<typeof usePlano>
+
+export default function PlanoVale({ base, onVerRenda }: { base: Base; onVerRenda?: () => void }) {
+  const [mes, setMes] = useState(() => hoje().slice(0, 7))
+  const { receitas, formas, pessoas, formaGeral, etapas, calc, atual, perguntar, setPerguntar, salvarForma, y, m } = usePlano(base, mes)
+  const hj = hoje()
   const mudar = (k: number) => { const d = new Date(y, m - 1 + k, 1); setMes(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`) }
   if (receitas == null) return <div className="cartao"><p className="mut">Carregando…</p></div>
   if (!receitas.length) return (
@@ -229,5 +238,22 @@ export default function PlanoVale({ base, onVerRenda }: { base: Base; onVerRenda
         <p className="mut sm">Mercado e gastos do dia a dia não entram nesta lista: o que sobra em cada etapa, menos o que é para guardar, é o que dá para gastar. <button className="link" onClick={() => setPerguntar(true)}>Mudar forma de recebimento</button></p>
       </>}
     </section>
+  )
+}
+
+// Em Renda: como a pessoa recebe (divide A pagar entre salário e vale).
+export function FormaRecebimento({ base }: { base: Base }) {
+  const plano = usePlano(base, hoje().slice(0, 7))
+  const ops: { id: Forma; t: string }[] = [{ id: 'mensal', t: 'Uma vez por mês' }, { id: 'vale_salario', t: 'Vale + salário' }, { id: 'outro', t: 'Outro jeito' }]
+  if (!plano.pessoas.length) return null
+  const atual = plano.pessoas.every((p) => plano.formas[p]) ? plano.formaGeral : null
+  return (
+    <div className="cartao">
+      <h2>Como você recebe</h2>
+      <p className="mut sm">A pagar divide as contas pelo dinheiro que paga cada uma.</p>
+      <div className="segmento" role="radiogroup" aria-label="Forma de recebimento">
+        {ops.map((o) => <button key={o.id} type="button" role="radio" aria-checked={atual === o.id} className={atual === o.id ? 'on' : ''} onClick={() => plano.salvarForma(o.id)}>{o.t}</button>)}
+      </div>
+    </div>
   )
 }

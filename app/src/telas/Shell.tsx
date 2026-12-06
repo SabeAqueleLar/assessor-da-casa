@@ -4,7 +4,6 @@ import type { Base } from '../lib/dados'
 import { carregarBase, iaDisponivel } from '../lib/dados'
 import { marcarRelatorioVisto } from '../lib/notificacoes'
 import Captura from './Captura'
-import Central from './Central'
 import Mais from './Mais'
 import Mes from './Mes'
 import PrecisaDeVoce from './PrecisaDeVoce'
@@ -82,19 +81,13 @@ export default function Shell({ sessao, onBloquear }: { sessao: Session; onBloqu
   return (
     <div className={`shell${topoOculto && aba !== 'inicio' ? ' topo-oculto' : ''}`}>
       <header className="topo">
-        <div className="ola">
-          <img src="/icon-192.png" alt="" width={38} height={38} />
-          <div>
-            {base && espaco ? (
-              <button className="espaco-btn" onClick={() => setMenuEspaco(!menuEspaco)} aria-expanded={menuEspaco} aria-haspopup="menu">
-                {espaco.tipo === 'eu' ? 'Meu espaço' : base.projetos.find((p) => p.id === espaco.id)?.nome ?? 'Projeto'} ▾
-              </button>
-            ) : <small className="mut">Assessor da Casa</small>}
-            <h1>{nome ? `Olá, ${nome}` : 'Olá'}</h1>
-          </div>
-        </div>
+        {base && espaco ? (
+          <button className="espaco-btn" onClick={() => setMenuEspaco(!menuEspaco)} aria-expanded={menuEspaco} aria-haspopup="menu">
+            {espaco.tipo === 'eu' ? 'Meu espaço' : base.projetos.find((p) => p.id === espaco.id)?.nome ?? 'Projeto'}
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
+          </button>
+        ) : <span className="mut sm">Assessor da Casa</span>}
         <div className="acoes">
-          <Central onIr={(a) => { if (ANTIGAS[a]) setAba(ANTIGAS[a]) }} />
           <button className="icone-btn" onClick={onBloquear} aria-label="Bloquear" title="Bloquear">
             <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></svg>
           </button>
@@ -122,12 +115,12 @@ export default function Shell({ sessao, onBloquear }: { sessao: Session; onBloqu
         {!base ? <p className="mut">Carregando…</p> : (
           <>
             {aba === 'inicio' && <>
-              <PrecisaDeVoce onIr={(sub) => irPara('contas', sub)} />
-              <Captura base={base} iaAtiva={iaAtiva} onSalvo={recarregarBase} meuNome={nome} meuId={sessao.user.id} />
+              <PrecisaDeVoce base={base} onIr={(sub) => irPara('contas', sub)} />
+              <Captura base={base} iaAtiva={iaAtiva} onSalvo={recarregarBase} meuNome={nome} meuId={sessao.user.id} compacto />
             </>}
             {aba === 'contas' && <Contas base={base} recarregarBase={recarregarBase} inicial={subContas?.sub} />}
             {aba === 'mes' && espaco && <Mes key={espaco.tipo === 'eu' ? 'eu' : espaco.id} base={base} iaAtiva={iaAtiva} recarregarBase={recarregarBase} irPara={irPara} espaco={espaco} uid={sessao.user.id} meuNome={nome} />}
-            {aba === 'mais' && <Mais base={base} recarregarBase={recarregarBase} iaAtiva={iaAtiva} inicial={secaoMais?.secao} uid={sessao.user.id} />}
+            {aba === 'mais' && <Mais base={base} recarregarBase={recarregarBase} iaAtiva={iaAtiva} inicial={secaoMais?.secao} uid={sessao.user.id} irPara={(a) => { if (ANTIGAS[a]) setAba(ANTIGAS[a]) }} />}
           </>
         )}
       </main>

@@ -7,6 +7,7 @@ import type { Aba } from './Shell'
 import { avisar } from '../lib/aviso'
 import type { Espaco } from '../lib/projetos'
 import { noEspaco, rendaCompartilhada } from '../lib/projetos'
+import { usePlano } from './PlanoVale'
 
 type Versao = 'principal' | 'alternativa' | 'personalizada'
 
@@ -60,7 +61,7 @@ function Comparativo({ atual, anterior, media, mesAtual, nomeMesAnt, nMeses }: {
 }
 
 export default function Orcamento({ base, recarregarBase, irPara, espaco, uid = '', meuNome = '' }: { base: Base; recarregarBase: () => void; irPara?: (aba: Aba, sub?: string) => void; espaco?: Espaco; uid?: string; meuNome?: string }) {
-  const [verLegenda, setVerLegenda] = useState(false)
+  const [verLegenda] = useState(false)
   const [passosAbertos, setPassosAbertos] = useState(false)
   const [verAtencao, setVerAtencao] = useState(false)
   const [reembolsosPend, setReembolsosPend] = useState(0)
@@ -84,6 +85,7 @@ export default function Orcamento({ base, recarregarBase, irPara, espaco, uid = 
   const [organizar, setOrganizar] = useState(false)
   const [ajustes, setAjustes] = useState<Record<string, number>>({})
   const [reajuste, setReajuste] = useState<null | { fontes: Record<string, boolean> }>(null)
+  const plano = usePlano(base, mes)
 
   const carregar = useCallback(async () => {
     const [y, m] = mes.split('-').map(Number)
@@ -353,6 +355,38 @@ export default function Orcamento({ base, recarregarBase, irPara, espaco, uid = 
         </div>
       )}
 
+      {espaco?.tipo !== 'eu' && plano.etapas.length > 0 ? (() => {
+        // Mesmo número de A pagar: renda do mês menos todas as contas do mês (pagas e por pagar).
+        const contasMes = Math.round(plano.calc.reduce((t, x) => t + x.total, 0) * 100) / 100
+        const resultado = Math.round((renda - contasMes) * 100) / 100
+        const opc = plano.contas.filter((x) => !x.essencial && !x.pago && (x.valor ?? 0) >= -resultado).sort((a2, b2) => (a2.valor ?? 0) - (b2.valor ?? 0))[0]
+        const pessoas = [...new Set(receitas.map((x) => x.pessoa))]
+        return (
+          <section className="mes-hero" id="numeros-mes">
+            <span className="mut sm">{resultado < 0 ? 'Falta para fechar as contas do mês' : 'Sobra depois das contas do mês'}</span>
+            <strong className={resultado < 0 ? 'erro' : ''}>{resultado < 0 ? `−${brl(-resultado)}` : brl(resultado)}</strong>
+            <div className="mes-linhas sm">
+              <div><span className="mut">Renda</span><span>{brl(renda)}</span></div>
+              <div><span className="mut">Contas do mês</span><span>−{brl(contasMes)}</span></div>
+              <div><span className="mut">Gasto registrado até agora</span><span>{brl(totalGasto)}</span></div>
+            </div>
+            {(resultado < 0 || pessoas.length === 1) && <p className="sm">
+              {resultado < 0 && opc ? `Adiar ${opc.nome} (${brl(opc.valor)}) fecha o mês no azul. ` : ''}
+              {pessoas.length === 1 && base.membros.length > 1 ? `Só a renda de ${pessoas[0]} está no projeto.` : ''}
+            </p>}
+            {(chipsAtencao.length > 0 || reembolsosPend > 0 || temAjuste) && (
+          <div className="chips">
+            {chipsAtencao.map((c) => (
+              <button key={c.id} className={`chip ${c.classe}`} onClick={() => setVerAtencao(!verAtencao)} aria-expanded={verAtencao}>{c.texto}</button>
+            ))}
+            {atencao.length > chipsAtencao.length && <button className="chip" onClick={() => setVerAtencao(!verAtencao)}>+{atencao.length - chipsAtencao.length}</button>}
+            {temAjuste && !atencao.length && <button className="chip" onClick={() => setVerAtencao(!verAtencao)}>Reajuste ativo</button>}
+            {reembolsosPend > 0 && <button className="chip amarelo" onClick={() => irPara?.('mais', 'reembolsos')}>{reembolsosPend} reembolso{reembolsosPend > 1 ? 's' : ''} pendente{reembolsosPend > 1 ? 's' : ''}</button>}
+          </div>
+        )}
+                  </section>
+        )
+      })() : (
       <div className="cartao hero" id="numeros-mes">
         <span className="mut sm">{mesAtual ? 'Livre para gastar até o fim do mês' : passado ? 'Sobrou no mês' : 'Previsto para o mês'}</span>
         {renda > 0
@@ -376,6 +410,7 @@ export default function Orcamento({ base, recarregarBase, irPara, espaco, uid = 
         )}
         <p className="detalhes sm">Renda {brl(renda)} · gasto até agora {brl(totalGasto)}{mesAtual ? ` · projeção ${brl(totalProj)}` : ''}</p>
       </div>
+      )}
 
       {(verAtencao || reajuste) && (atencao.length > 0 || temAjuste) && (
         <div className="cartao atencao">
@@ -432,11 +467,10 @@ export default function Orcamento({ base, recarregarBase, irPara, espaco, uid = 
       )}
 
       <div className="cartao">
-        <div className="cab"><h2>Por grupo</h2>
+        <div className="cab"><h2>Para onde vai</h2>
           {editando ? <button className="pri" onClick={salvarLimites}>Salvar metas</button> : <button className="sec" onClick={() => setEditando(true)}>Metas por categoria</button>}
         </div>
         <div className="linha">
-          <button className="link" onClick={() => setVerLegenda(!verLegenda)} aria-expanded={verLegenda}>{verLegenda ? 'Fechar legenda' : 'Como ler as barras'}</button>
           {!organizar && <button className="link" onClick={() => setOrganizar(true)}>+ Grupos e despesas</button>}
         </div>
         {verLegenda && <>
@@ -452,10 +486,10 @@ export default function Orcamento({ base, recarregarBase, irPara, espaco, uid = 
                 <span className="g-nome">{g.nome} <span className="mut sm">{g.pct}%{g.pct !== Number(g.pct_principal) ? <span className="ideal"> · ideal {Number(g.pct_principal)}%</span> : null}</span></span>
                 <span className="g-val">{brl(g.gasto)} <span className="mut sm">de {brl(g.meta)}{g.ajuste ? ' (reajustada)' : ''}</span></span>
               </button>
-              {g.somaCats > 0 && g.metaMetodo > 0 && Math.abs(g.somaCats - g.metaMetodo) >= 1 && (
+              {aberto === g.id && g.somaCats > 0 && g.metaMetodo > 0 && Math.abs(g.somaCats - g.metaMetodo) >= 1 && (
                 <p className={`sm ${g.somaCats > g.metaMetodo ? 'erro' : 'mut'}`}>Suas metas: {brl(g.somaCats)} = {(g.somaCats / renda * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}% da renda · Deveria ser: {g.pct}% = {brl(g.metaMetodo)}{g.somaCats > g.metaMetodo ? ` (${brl(g.somaCats - g.metaMetodo)} acima)` : ` (sobram ${brl(g.metaMetodo - g.somaCats)})`}</p>
               )}
-              <Comparativo {...comparativo(g.cats.map((c) => c.id), g.projecao)} mesAtual={mesAtual} nomeMesAnt={nomeMesAnt} nMeses={mesesComDados.length} />
+              {aberto === g.id && <Comparativo {...comparativo(g.cats.map((c) => c.id), g.projecao)} mesAtual={mesAtual} nomeMesAnt={nomeMesAnt} nMeses={mesesComDados.length} />}
               <Barra gasto={g.gasto} meta={g.meta} projecao={g.projecao} ritmo={mesAtual ? ritmo : 1} />
               {/custos? fixos?/i.test(g.nome) && (() => {
                 // Contas fixas do mês divididas em essenciais (não podem deixar de ser pagas) e opcionais (dá para adiar no aperto).
